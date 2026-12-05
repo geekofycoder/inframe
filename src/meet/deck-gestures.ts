@@ -36,12 +36,21 @@ export const DECK_TUNING = {
    * of the fingers when a person relaxes after making it big.
    */
   gapBacklash: 0.1,
-  /** Swiping: the open hand must move sideways at least this fast (picture heights per second) for the stroke to count... */
-  swipeSpeed: 0.9,
-  /** ...reach at least this speed at some point in the stroke... */
-  swipePeak: 1.3,
-  /** ...and travel at least this far (picture heights) in one direction. */
-  swipeTravel: 0.22,
+  /**
+   * Swiping. In Meet the hands are read on the page's own thread, often only 8 to 12 times a second, and a fast hand blurs and
+   * is lost for a reading or two. So a swipe is judged from where the hand was when the stroke began to where it is now, over
+   * however many readings there are: it must travel this far (picture heights) in one direction...
+   */
+  swipeTravel: 0.2,
+  /** ...at this average speed at least (picture heights per second)... */
+  swipeAvgSpeed: 0.7,
+  /** ...within this long (seconds). */
+  swipeMaxS: 0.75,
+  /** Readings older than this are forgotten; a hand lost for longer than this starts again (seconds). */
+  swipeWindowS: 0.9,
+  swipeLostS: 0.45,
+  /** A step back the other way smaller than this (picture heights) is jitter and does not end the stroke. */
+  swipeBacktrack: 0.03,
   /** After a swipe, no other for this long (seconds). */
   swipeCooldownS: 0.8,
   /** For this long after a swipe, one the other way must be at least this share as fast, so the hand coming back does not count. */
@@ -79,11 +88,13 @@ export interface DeckHands {
   events: string[];
 }
 
-interface Stroke {
-  sign: number;
-  startX: number;
-  peak: number;
-  fired: boolean;
+/** One reading of a hand, for following a swipe: when, where across, and its shape. */
+interface Sample {
+  t: number;
+  x: number;
+  open: boolean;
+  /** The shape of another gesture (two fingers, the resize shape, a pinch): a swipe does not run through it. */
+  other: boolean;
 }
 
 type SideKey = 'a' | 'b';
@@ -106,9 +117,10 @@ export class DeckGestures {
    * the slack); the size is `size` when `eff` is at `base`.
    */
   private squeeze: { hand: SideKey; eff: number; base: number; size: number } | null = null;
-  /** A sideways stroke of an open hand in progress, per hand, and the last swipe that changed the sheet. */
-  private stroke: { a: Stroke | null; b: Stroke | null } = { a: null, b: null };
-  private lastSwipe: { t: number; sign: number; peak: number } | null = null;
+  /** Recent readings of each hand, for swipes, when each hand was last seen, and the last swipe that changed the sheet. */
+  private trail: { a: Sample[]; b: Sample[] } = { a: [], b: [] };
+  private seenAt = { a: -Infinity, b: -Infinity };
+  private lastSwipe: { t: number; sign: number; speed: number } | null = null;
 
   reset(): void {
     this.mode = 'idle';
@@ -119,27 +131,65 @@ export class DeckGestures {
     this.foldGap = { a: 0, b: 0 };
     this.grab = null;
     this.squeeze = null;
-    this.stroke = { a: null, b: null };
+    this.clearTrails();
   }
 
-  /** Follows a sideways stroke of one hand; says when it is a swipe: the way the hand went, 1 to the right, -1 to the left. */
-  private swipeOf(side: SideKey, h: GestureFrame['a'], t: number): number {
-    if (!h.tracked || !h.open || Math.abs(h.vx) < DECK_TUNING.swipeSpeed) {
-      this.stroke[side] = null;
-      return 0;
+  private clearTrails(): void {
+    this.trail = { a: [], b: [] };
+  }
+
+  /** Keeps the recent readings of one hand: a new one when the hand's position has changed (a new reading from the tracker). */
+  private record(side: SideKey, h: GestureFrame['a'], t: number): void {
+    const tr = this.trail[side];
+    if (h.tracked) {
+      const last = tr[tr.length - 1];
+      if (!last || last.x !== h.pos.x) tr.push({ t, x: h.pos.x, open: !!h.open, other: !!h.two || !!h.folded || h.pinched });
+      this.seenAt[side] = t;
+    } else if (t - this.seenAt[side] > DECK_TUNING.swipeLostS * 1000) {
+      tr.length = 0;
     }
-    const sign = h.vx > 0 ? 1 : -1;
-    let st = this.stroke[side];
-    if (!st || st.sign !== sign) st = this.stroke[side] = { sign, startX: h.pos.x, peak: 0, fired: false };
-    st.peak = Math.max(st.peak, Math.abs(h.vx));
-    if (st.fired) return 0;
-    const travel = (h.pos.x - st.startX) * sign;
-    if (travel < DECK_TUNING.swipeTravel || st.peak < DECK_TUNING.swipePeak) return 0;
+    while (tr.length && t - tr[0].t > DECK_TUNING.swipeWindowS * 1000) tr.shift();
+  }
+
+  /**
+   * Whether one hand's recent readings make a swipe: the way it went, 1 to the right, -1 to the left (as the person sees
+   * themselves), or 0. The stroke runs back from the newest reading for as long as the hand keeps going the same way and
+   * shows no other gesture's shape; it must start with an open hand, mostly be one, and travel far and fast enough.
+   */
+  private swipeOf(side: SideKey, t: number): number {
+    const tr = this.trail[side];
+    if (tr.length < 2) return 0;
+    const end = tr[tr.length - 1];
+    if (end.other) return 0;
+    const step = end.x - tr[tr.length - 2].x;
+    if (Math.abs(step) < 0.004) return 0; // not moving now
+    const sign = step > 0 ? 1 : -1;
+    // Any reading back along the stroke may be where it began: a hand held still gives no new readings, so the one before the
+    // move can be much older than the move itself. The swipe counts if from some open-hand start it went far and fast enough.
+    let found: { travel: number; speed: number } | null = null;
+    let open = end.open ? 1 : 0;
+    for (let i = tr.length - 2; i >= 0; i--) {
+      const sm = tr[i];
+      if (sm.other) break;
+      if ((tr[i + 1].x - sm.x) * sign < -DECK_TUNING.swipeBacktrack) break; // it went back the other way here
+      if (end.t - sm.t > DECK_TUNING.swipeMaxS * 1000) break;
+      if (sm.open) open++;
+      if (!sm.open) continue;
+      const travel = (end.x - sm.x) * sign;
+      const speed = travel / Math.max(0.05, (end.t - sm.t) / 1000);
+      const count = tr.length - i;
+      if (travel >= DECK_TUNING.swipeTravel && speed >= DECK_TUNING.swipeAvgSpeed && open * 2 >= count) {
+        found = { travel, speed };
+        break;
+      }
+    }
+    if (!found) return 0;
+    const speed = found.speed;
     const last = this.lastSwipe;
     if (last && t - last.t < DECK_TUNING.swipeCooldownS * 1000) return 0;
-    if (last && sign !== last.sign && t - last.t < DECK_TUNING.swipeReverseS * 1000 && st.peak < DECK_TUNING.swipeReverseShare * last.peak) return 0;
-    st.fired = true;
-    this.lastSwipe = { t, sign, peak: st.peak };
+    if (last && sign !== last.sign && t - last.t < DECK_TUNING.swipeReverseS * 1000 && speed < DECK_TUNING.swipeReverseShare * last.speed) return 0;
+    this.lastSwipe = { t, sign, speed };
+    tr.splice(0, tr.length - 1); // this stroke is used up: the next swipe starts from here
     return sign;
   }
 
@@ -195,8 +245,18 @@ export class DeckGestures {
     const between: Vec2 = { x: (f.a.pos.x + f.b.pos.x) / 2, y: (f.a.pos.y + f.b.pos.y) / 2 };
 
     // ---- the card is hidden: the opening gesture, as for the globe
+    // the readings for swipes are kept on every frame; a hand that the tracker labels as the other one after a gap keeps its trail
+    for (const [me, other] of [['a', 'b'], ['b', 'a']] as const) {
+      if (f[me].tracked && !f[other].tracked && this.trail[me].length === 0 && this.trail[other].length && f.t - this.seenAt[other] <= DECK_TUNING.swipeLostS * 1000) {
+        this.trail[me] = this.trail[other];
+        this.trail[other] = [];
+      }
+    }
+    this.record('a', f.a, f.t);
+    this.record('b', f.b, f.t);
+
     if (!card.visible) {
-      this.stroke = { a: null, b: null };
+      this.clearTrails();
       if (this.mode !== 'idle' && this.mode !== 'armed') {
         // it was put away (from the panel): start again
         this.grab = null;
@@ -232,12 +292,11 @@ export class DeckGestures {
       this.mode = 'still';
       this.grab = null;
       this.squeeze = null;
-      this.stroke = { a: null, b: null };
+      this.clearTrails();
       return { mode: this.mode, events };
     }
-    // strokes are followed on every frame, so a swipe is measured from where it began
-    const swipeA = this.swipeOf('a', f.a, f.t);
-    const swipeB = this.swipeOf('b', f.b, f.t);
+    const swipeA = this.swipeOf('a', f.t);
+    const swipeB = this.swipeOf('b', f.t);
     const mover: SideKey | null = this.twoOk('a') && !f.b.pinched ? 'a' : this.twoOk('b') && !f.a.pinched ? 'b' : null;
     // the resize hand: one hand only in the folded shape (with both folded, it is not clear which one means it)
     const foldA = this.foldOk('a');

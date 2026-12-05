@@ -33,6 +33,8 @@ interface Script {
   /** Added to every position, as tracker noise, each result. */
   jitter?: number;
   palm?: number;
+  /** Tracker results per second (15 if not given). In Meet, where the hands are read on the page's thread, often 8 to 12. */
+  rate?: number;
 }
 
 /** The hand at time t: the pose of the last key at or before t, moving in a straight line toward the next key if it has the same pose. */
@@ -518,7 +520,7 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
     for (let t = 0; t <= seconds + 1e-9; t += 1 / 60) {
       const ms = 1_000_000 + t * 1000;
       if (t >= nextResult) {
-        nextResult += 1 / 15;
+        nextResult += 1 / (script.rate ?? 15);
         const hands = [];
         for (const [label, keys] of [['Left', script.left], ['Right', script.right]] as const) {
           const k = at(keys, t);
@@ -643,6 +645,19 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   check('dashboard swipe: two swipes the same way, with the hand brought back closed in between, go two sheets on', JSON.stringify(twice.turns) === '[1,1]', JSON.stringify(twice.turns));
   const otherHand = runDeck({ left: [], right: swipe(1.0, 0.5, 0.3) }, 1.6, shown());
   check('dashboard swipe: either hand can swipe', JSON.stringify(otherHand.turns) === '[1]', JSON.stringify(otherHand.turns));
+
+  // as a real camera gives them in Meet: few readings, and a fast hand blurred out of a reading or two
+  const at8 = runDeck({ left: swipe(1.3, 0.8, 0.3), right: [], rate: 8 }, 1.8, shown());
+  const at10 = runDeck({ left: swipe(0.6, 1.1, 0.3), right: [], rate: 10 }, 1.8, shown());
+  check('dashboard swipe: with only 8 or 10 readings a second (Meet), a swipe still changes the sheet, the right way', JSON.stringify(at8.turns) === '[1]' && JSON.stringify(at10.turns) === '[-1]', `${JSON.stringify(at8.turns)} ${JSON.stringify(at10.turns)}`);
+  const blur: Key[] = [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.5, pose: 'open', at: L(1.15) }, { t: 0.52, pose: 'open', at: L(1.12), lost: true }, { t: 0.72, pose: 'open', at: L(0.82) }, { t: 0.8, pose: 'open', at: L(0.75) }, { t: 1.5, pose: 'open', at: L(0.75) }];
+  const blurred = runDeck({ left: blur, right: [], rate: 10 }, 1.8, shown());
+  check('dashboard swipe: the hand lost for two readings in the middle of the swipe (blurred) still changes the sheet', JSON.stringify(blurred.turns) === '[1]', JSON.stringify(blurred.turns));
+  const smudge: Key[] = [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.52, pose: 'open', at: L(1.1) }, { t: 0.53, pose: 'fist', at: L(1.08) }, { t: 0.62, pose: 'open', at: L(0.95) }, { t: 0.75, pose: 'open', at: L(0.78) }, { t: 1.4, pose: 'open', at: L(0.78) }];
+  const smudged = runDeck({ left: smudge, right: [], rate: 10 }, 1.7, shown());
+  check('dashboard swipe: and so does a reading in the middle that does not look like an open hand', JSON.stringify(smudged.turns) === '[1]', JSON.stringify(smudged.turns));
+  const slow8 = runDeck({ left: swipe(1.3, 0.8, 1.6), right: [], rate: 8 }, 2.8, shown());
+  check('dashboard swipe: at 8 readings a second, a slow drift still does not change the sheet', slow8.turns.length === 0, JSON.stringify(slow8.turns));
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

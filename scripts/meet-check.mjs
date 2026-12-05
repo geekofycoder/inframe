@@ -427,6 +427,19 @@ try {
   await p.waitForTimeout(400);
   await play([K(0, 'open', SW, 0.5), K(1.6, 'open', SW - 0.5, 0.5), K(2.0, 'open', SW - 0.5, 0.5)], [], 2.1);
   check('dashboard swipe: an open hand drifting slowly sideways does not change the sheet', (await dbg()).index === i0);
+  // as a real camera gives them in Meet: 8 readings a second, and the blurred hand missing from two of them mid-swipe
+  const playRate = async (keys, seconds, step) => {
+    for (let t = 0; t <= seconds; t += step) {
+      const k = at(keys, t);
+      const hands = k && k.pose !== 'lost' ? [poseHand(k.pose, { x: k.x, y: k.y }, 'Left', aspect, { gap: k.gap })] : [];
+      await p.evaluate((h) => window.postMessage({ source: 'hand-globe-test', hands: h }, '*'), hands);
+      await p.waitForTimeout(step * 1000 - 12);
+    }
+  };
+  // the hand out of view for a moment first (the last check left it at the far left; it must not jump back across in one reading)
+  await playRate([K(0, 'lost', SW, 0.5)], 0.7, 0.125);
+  await playRate([K(0, 'open', SW, 0.5), K(0.5, 'open', SW, 0.5), K(0.62, 'open', SW - 0.12, 0.5), K(0.63, 'lost', SW - 0.13, 0.5), K(0.88, 'open', SW - 0.42, 0.5), K(1.0, 'open', SW - 0.5, 0.5), K(1.6, 'open', SW - 0.5, 0.5)], 1.7, 0.125);
+  check('dashboard swipe: with only 8 readings a second and the hand blurred out of two of them mid-swipe, the swipe still goes to the next sheet', (await dbg()).index === (i0 + 1) % names.length, `index ${i0} -> ${(await dbg()).index}`);
   // the globe's own opening gesture, made while the dashboard is showing: it must not open the globe over the dashboard
   await play(OL.map((k) => ({ ...k, x: k.x + 0.35 })), OR.map((k) => ({ ...k, x: k.x + 0.35 })), 3.4);
   await p.waitForTimeout(600);
