@@ -396,7 +396,7 @@ const OPEN_DIAMETER = 0.5;
       const d = deck.info();
       return {
         frames, visible: state.visible, mode: state.mode, yaw: state.yaw, aiming: state.aiming, selected: selected?.name ?? null, model: model.state, delegate: model.delegate, camera: !!camera.newest(), scene: !!scene, facing: lonLatAt(p, p.cx, p.cy),
-        processMs, route: handsToDeck() ? 'dashboard' : 'globe', deckHands: deckHandMode, deck: { state: d.state, error: d.error, file: d.file, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, card: deck.lastCard, skipped: d.skipped.map((k) => k.name) },
+        processMs, route: handsToDeck() ? 'dashboard' : 'globe', deckHands: deckHandMode, deck: { state: d.state, error: d.error, file: d.file, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, skipped: d.skipped.map((k) => k.name) },
       };
     };
   }

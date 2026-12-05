@@ -28,6 +28,13 @@ export const DECK_TUNING = {
   sizeMax: 0.96,
   /** The card moves this far for each unit the two-finger hand moves. */
   moveGain: 1,
+  /**
+   * The two-finger pose must show this long to start a move, and may be missing this long before the move ends (seconds). In Meet
+   * the pose reading drops out for two or three readings at a time; ending and restarting the move on each made it stick.
+   * While it is missing the card holds still and keeps its grab, so nothing jumps.
+   */
+  moveDwellS: 0.12,
+  moveGraceS: 0.45,
   /** Resizing: the card's height changes by this share of the picture for each palm length the thumb and index move apart. */
   sizePerGap: 0.5,
   /**
@@ -194,7 +201,7 @@ export class DeckGestures {
   }
 
   private twoOk(side: SideKey): boolean {
-    return this.twoFor[side] >= TUNING.twoFingerDwellS && this.twoGap[side] <= TUNING.twoFingerGraceS;
+    return this.twoFor[side] >= DECK_TUNING.moveDwellS && this.twoGap[side] <= DECK_TUNING.moveGraceS;
   }
 
   private foldOk(side: SideKey): boolean {
@@ -224,7 +231,7 @@ export class DeckGestures {
         this.twoGap[side] = 0;
       } else {
         this.twoGap[side] += dt;
-        if (this.twoGap[side] > TUNING.twoFingerGraceS) this.twoFor[side] = 0;
+        if (this.twoGap[side] > DECK_TUNING.moveGraceS) this.twoFor[side] = 0;
       }
       if (h.tracked && h.folded) {
         const first = this.foldFor[side] === 0;

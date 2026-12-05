@@ -40,7 +40,10 @@ export interface DeckInfo {
   /** Where the card is in the video frame, in the frame's pixels, and the frame's size; null when it is not drawn. */
   card: Rect | null;
   frame: { w: number; h: number } | null;
-  /** The current slide's picture, for the panel's thumbnail; null while it is being drawn. */
+  /**
+   * The current slide's smallest picture (about 700 pixels wide), for the panel's thumbnail; null while it is being drawn.
+   * Drawing the thumbnail from the full-size picture took about 12 ms on the thread that also reads the hands.
+   */
   picture: ImageBitmap | null;
   pictureScale: number;
 }
@@ -66,6 +69,8 @@ export class Deck {
   private crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private size = 0.8;
   private shownSize = 0.8;
+  /** The hands moved or resized it last: it then follows more tightly, as the hand readings are already smoothed. */
+  private handDriven = false;
   private place: Place | null = 'right';
   /** The card's middle, in picture heights with x mirrored (as the person sees themselves), when it is not pinned to a side. */
   private center: { x: number; y: number } | null = null;
@@ -273,6 +278,7 @@ export class Deck {
   /** `notify` false skips telling the panel (the hands do this on every frame; the panel catches up on its own timer). */
   setSize(size: number, notify = true): void {
     this.size = Math.max(0.3, Math.min(0.96, size));
+    this.handDriven = !notify;
     if (notify) this.onChange();
   }
 
@@ -283,6 +289,7 @@ export class Deck {
   setPlace(place: Place): void {
     this.place = place;
     this.center = null;
+    this.handDriven = false;
     this.onChange();
   }
 
@@ -290,6 +297,7 @@ export class Deck {
   moveTo(center: { x: number; y: number }, notify = true): void {
     this.center = { ...center };
     this.place = null;
+    this.handDriven = !notify;
     if (notify) this.onChange();
   }
 
@@ -361,8 +369,8 @@ export class Deck {
       place: this.place,
       card: this.lastCard ? { ...this.lastCard } : null,
       frame: this.frameSize ? { ...this.frameSize } : null,
-      picture: top?.bitmap ?? null,
-      pictureScale: top?.scale ?? 1,
+      picture: r ? r.levels[r.levels.length - 1].bitmap : null,
+      pictureScale: r ? r.levels[r.levels.length - 1].scale : 1,
     };
   }
 
@@ -393,6 +401,9 @@ export class Deck {
     if (!slide || !r) return false;
     // ease the crop toward where it is going
     const k = this.reduce ? 1 : 1 - Math.exp(-dt / 90);
+    // the card itself follows the hands with a shorter time constant: the hand readings are smoothed already, and every
+    // millisecond of easing on top is lag the person feels
+    const kc = this.reduce ? 1 : 1 - Math.exp(-dt / (this.handDriven ? 40 : 90));
     this.crop = {
       x: this.crop.x + (this.target.x - this.crop.x) * k,
       y: this.crop.y + (this.target.y - this.crop.y) * k,
@@ -403,7 +414,7 @@ export class Deck {
 
     this.aspect = width / height;
     this.frameSize = { w: width, h: height };
-    this.shownSize += (this.size - this.shownSize) * k;
+    this.shownSize += (this.size - this.shownSize) * kc;
     // the card's size: `size` of the frame's height, unless that makes it too wide
     const margin = Math.round(height * 0.04);
     let H = height * this.shownSize;
@@ -430,7 +441,7 @@ export class Deck {
     target = clampTo(target ?? { x: this.aspect - m - halfW, y: 0.5 });
     if (this.center) this.center = target;
     const shown = this.shownCenter ?? target;
-    this.shownCenter = clampTo({ x: shown.x + (target.x - shown.x) * k, y: shown.y + (target.y - shown.y) * k });
+    this.shownCenter = clampTo({ x: shown.x + (target.x - shown.x) * kc, y: shown.y + (target.y - shown.y) * kc });
     // the sent video is not mirrored: a middle at x (mirrored) is at aspect - x in it
     const x = (this.aspect - this.shownCenter.x) * height - W / 2;
     const y = this.shownCenter.y * height - H / 2;

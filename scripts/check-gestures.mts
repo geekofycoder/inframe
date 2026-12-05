@@ -563,6 +563,9 @@ for (const [name, pose] of [['an open flat hand', 'open'], ['a fist', 'fist']] a
   flick.push({ t: 1.5, pose: 'two', at: L(1.0, 0.6) }, { t: 2.0, pose: 'two', at: L(1.0, 0.6) });
   const flicker = runDeck({ left: flick, right: [] }, 2.2, shown(0.7, 0.5));
   check('dashboard hands: a pose that flickers off for one reading mid-move loses no travel (the card still ends 0.4 across)', Math.abs(flicker.card.center.x - 1.1) < 0.02, `${flicker.modes.join('>')} at ${flicker.card.center.x.toFixed(3)}`);
+  const blip: Key[] = [{ t: 0, pose: 'two', at: L(0.6, 0.6) }, { t: 0.5, pose: 'two', at: L(0.6, 0.6) }, { t: 0.9, pose: 'two', at: L(0.76, 0.6) }, { t: 0.92, pose: 'open', at: L(0.77, 0.6) }, { t: 1.25, pose: 'two', at: L(0.9, 0.6) }, { t: 1.6, pose: 'two', at: L(1.0, 0.6) }, { t: 2.2, pose: 'two', at: L(1.0, 0.6) }];
+  const blipped = runDeck({ left: blip, right: [], rate: 10 }, 2.4, shown(0.7, 0.5));
+  check('dashboard hands: at 10 readings a second, the two-finger pose missing for a third of a second mid-move does not stop the move (no restart), and no travel is lost', Math.abs(blipped.card.center.x - 1.1) < 0.02 && blipped.modes.join('>') === 'still>move', `${blipped.modes.join('>')} at ${blipped.card.center.x.toFixed(3)}`);
   const openHand = runDeck({ left: [{ t: 0, pose: 'open', at: L(0.6, 0.6) }, { t: 1.5, pose: 'open', at: L(1.2, 0.3) }], right: [{ t: 0, pose: 'fist', at: L(1.4, 0.6) }, { t: 1.5, pose: 'fist', at: L(1.0, 0.3) }] }, 1.8, shown(0.7, 0.5));
   check('dashboard hands: an open hand or a fist moving about does not move it', openHand.card.center.x === 0.7 && openHand.card.center.y === 0.5 && openHand.card.size === 0.6, openHand.modes.join('>'));
 

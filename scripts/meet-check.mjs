@@ -252,6 +252,7 @@ try {
   check('dashboard: each chart can be zoomed to, named by the heading above it on the sheet', JSON.stringify(d0.charts) === JSON.stringify(['Revenue and margin by month', 'Revenue by region, Q3', 'Top products by revenue, Q3', 'New and returning customers']), JSON.stringify(d0.charts));
   check('dashboard: the panel shows the sheet as a thumbnail (it is not blank)', await inPane(() => { const c = document.getElementById('hand-globe-panel').shadowRoot.querySelector('.thumb'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let navy = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 31) < 16 && Math.abs(d[i + 1] - 42) < 16 && Math.abs(d[i + 2] - 68) < 18) navy++; return c.width > 100 && navy > 200; }));
 
+  check('dashboard: the thumbnail is drawn from the small copy of the sheet (at most 800 pixels wide), not the full-size picture, which cost about 12 ms on the thread that reads the hands', d0.rendered && (await dbg()).thumbWidth > 100 && (await dbg()).thumbWidth <= 800, `${(await dbg()).thumbWidth} px wide`);
   const globeWasOpen = (await debug()).visible;
   await clickIn('dashboard', 'Show dashboard in my video');
   check('dashboard: "Show" puts it in the video, and puts the globe away (one at a time)', globeWasOpen && (await waitFor(p, () => window.__handGlobeDebug?.().deck.visible && window.__handGlobeDebug().visible === false && !!window.__handGlobeDebug().deck.card)));

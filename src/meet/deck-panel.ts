@@ -199,9 +199,15 @@ export function createDeckSection(actions: DeckActions): DeckSection {
     { passive: false },
   );
 
+  let thumbFor = '';
   function drawThumb(info: DeckInfo): void {
     const s = info.slides[info.index];
     if (!s) return;
+    // only when what it shows has changed: the panel refreshes often, and the hands are read on this same thread
+    const c0 = info.crop;
+    const key = `${info.index}|${s.width}|${!!info.picture}|${info.picture?.width ?? 0}|${c0 ? [c0.x, c0.y, c0.w, c0.h].map((v) => v.toFixed(1)).join(',') : ''}|${window.devicePixelRatio}`;
+    if (key === thumbFor) return;
+    thumbFor = key;
     let w = THUMB_W;
     let h = (w * s.height) / s.width;
     if (h > THUMB_MAX_H) {
