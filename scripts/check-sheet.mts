@@ -7,6 +7,8 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { applyTint, cellColor, formatColor, themeColor, DEFAULT_THEME } from '../src/sheet/color.ts';
 import { formatColorFor, formatValue, sanitizeFormat, sectionFor } from '../src/sheet/numfmt.ts';
 import { columnPixels, parseRange, parseRef, readWorkbook, splitSheetRef, WorkbookError } from '../src/sheet/read.ts';
+import { readPresentation } from '../src/sheet/pptx.ts';
+import { readOfficeFile } from '../src/sheet/open.ts';
 import type { Cell, Deck, Drawing, Slide } from '../src/sheet/types.ts';
 import { attr, parseXml, relId } from '../src/sheet/xml.ts';
 
@@ -102,7 +104,7 @@ check('sample: the stacked chart is stacked', charts[3].chart.plots[0].grouping 
 const logo = dash.drawings[0];
 check('sample: the picture is a PNG, placed at column O of the title row', logo.kind === 'picture' && logo.image.type === 'image/png' && logo.rect.x > dash.colX[14] && logo.rect.y > dash.rowY[1] && logo.rect.y + logo.rect.h < dash.rowY[2] + 1);
 const box = dash.drawings[5];
-check('sample: the text box has its words, size, italic and centring', box.kind === 'shape' && box.text[0]?.text === 'Sample data: not real' && box.text[0].italic && box.text[0].size === 9 && box.text[0].align === 'ctr' && box.anchor === 'ctr');
+check('sample: the text box has its words, size, italic and centring', box.kind === 'shape' && box.text?.paragraphs[0]?.runs[0]?.text === 'Sample data: not real' && box.text.paragraphs[0].runs[0].italic && box.text.paragraphs[0].runs[0].size === 9 && box.text.paragraphs[0].align === 'ctr' && box.text.anchor === 'ctr');
 const regions = slide('Regions');
 check('sample: totals made by formulas show the results Excel saved, and data bars are said to be left out', cellAt(regions, 'C11')?.text === '$12,400,000' && cellAt(regions, 'E11')?.text === '-0.8%' && cellAt(regions, 'E11')?.color === '#FF0000' && regions.missing.some((m) => /conditional formatting/.test(m)));
 const monthly = slide('Monthly');
@@ -152,12 +154,72 @@ const tb = tableBook.slides[0];
 check('hand-made: a table (Insert > Table) gets its style: accent-coloured header in white bold, banded rows', tb.backgrounds[0][0] === DEFAULT_THEME[4] && cellAt(tb, 'A1')?.style.font.bold === true && cellAt(tb, 'A1')?.style.font.color === '#FFFFFF' && tb.backgrounds[1][0] !== undefined && tb.backgrounds[2][0] === undefined, `${tb.backgrounds[0][0]} ${tb.backgrounds[1][0]} ${tb.backgrounds[2][0]}`);
 
 // ---- files that are not workbooks
-check('not a workbook: plain text is refused with a plain reason', throwsWith(() => readWorkbook(strToU8('hello')), /not an \.xlsx file/));
-check('not a workbook: an old .xls (or a password-protected file) says to save it as .xlsx', throwsWith(() => readWorkbook(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])), /save it as \.xlsx/));
+check('not a workbook: plain text is refused with a plain reason', throwsWith(() => readWorkbook(strToU8('hello')), /not a \.pptx or \.xlsx file/));
+check('not a workbook: an old .xls or .ppt (or a password-protected file) says to save it as .pptx or .xlsx', throwsWith(() => readWorkbook(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])), /save it as \.pptx or \.xlsx/));
 check('not a workbook: a zip without a workbook in it says so', throwsWith(() => readWorkbook(zipSync({ 'word/document.xml': strToU8('<w/>') })), /no workbook/));
 check('not a workbook: a damaged zip is refused, not crashed on', throwsWith(() => readWorkbook(sampleBytes.slice(0, 4000)), /could not be opened|no workbook/));
 
-const all: Deck[] = [deck, stripped, small, printed, big, tableBook];
+// ---- PowerPoint: the sample deck (public/sample-deck.pptx, made by scripts/build-sample-deck.py)
+const deckBytes = new Uint8Array(readFileSync(new URL('../public/sample-deck.pptx', import.meta.url)));
+const pres = readPresentation(deckBytes);
+check('pptx: one slide per slide that is not hidden, named by its title; the hidden one is left out and named', pres.slides.length === 8 && pres.slides[1].name === 'What shipped this quarter' && pres.skipped.length === 1 && /hidden/.test(pres.skipped[0].why), `${pres.slides.length}: ${pres.slides.map((x) => x.name).join(' | ')}`);
+check('pptx: the slide size comes from the file (16:9, 13.33 x 7.5 inches = 1280 x 720 pixels)', Math.round(pres.slides[0].width) === 1280 && Math.round(pres.slides[0].height) === 720);
+// placeholder inheritance: slide 2's title has no position of its own; the layout's has none either; the master's does
+const pz = unzipSync(deckBytes);
+const px = (xml: string): string => dec.decode(pz[xml]);
+const slide2 = px('ppt/slides/slide2.xml');
+const masterXml = px('ppt/slideMasters/slideMaster1.xml');
+const titleSp = /<p:sp>(?:(?!<\/p:sp>).)*?type="title"(?:(?!<\/p:sp>).)*?<\/p:sp>/s.exec(masterXml)?.[0] ?? '';
+const off = /<a:off x="(\d+)" y="(\d+)"\/>/.exec(titleSp);
+const ext = /<a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(titleSp);
+const titleSize = Number(/<p:titleStyle>.*?sz="(\d+)"/s.exec(masterXml)?.[1] ?? 0) / 100;
+const t2 = pres.slides[1].drawings.find((x) => x.name === 'Title 1');
+check("pptx: a title placeholder with no position of its own takes the master's position (through its layout)", !/<p:sp>(?:(?!<\/p:sp>).)*type="title"(?:(?!<\/p:sp>).)*<a:xfrm/s.test(slide2) && !!off && !!ext && t2?.kind === 'shape' && Math.abs(t2.rect.x - Number(off![1]) / 9525) < 0.5 && Math.abs(t2.rect.y - Number(off![2]) / 9525) < 0.5 && Math.abs(t2.rect.w - Number(ext![1]) / 9525) < 0.5, t2 ? JSON.stringify(t2.rect) : 'no title');
+check("pptx: and the master's title style: its size and centring", t2?.kind === 'shape' && t2.text?.paragraphs[0].runs[0].size === titleSize && titleSize === 44 && t2.text?.paragraphs[0].align === 'ctr');
+const body2 = pres.slides[1].drawings.find((x) => x.kind === 'shape' && x.name.startsWith('Content'));
+const bp = body2?.kind === 'shape' ? body2.text?.paragraphs ?? [] : [];
+check("pptx: body text takes the master's bullets and sizes by level (• 32 pt, then – 28 pt, indented further)", bp.length === 5 && bp[0].bullet?.char === '•' && bp[1].bullet?.char === '–' && bp[0].runs[0].size === 32 && bp[1].runs[0].size === 28 && bp[1].marL > bp[0].marL, JSON.stringify(bp.map((p) => [p.bullet?.char, p.runs[0]?.size, Math.round(p.marL)])));
+const s3 = pres.slides[2].drawings;
+const tile = s3.find((x) => x.name === 'Rounded Rectangle 2');
+check('pptx: a KPI tile: a rounded box with its fill, outline and centred text (48 pt bold number, 16 pt label)', tile?.kind === 'shape' && tile.geometry === 'roundRect' && tile.paint.color === '#FFFFFF' && tile.line?.color === '#D9DEE7' && tile.text?.paragraphs[0].runs[0].text === '14' && tile.text?.paragraphs[0].runs[0].size === 48 && tile.text.paragraphs[0].runs[0].bold && tile.text.paragraphs[1].runs[0].size === 16 && tile.text.paragraphs[0].align === 'ctr');
+const ch3 = s3.find((x) => x.kind === 'chart');
+check("pptx: a native chart: bars, both teams with their colours and numbers, and the chart's own text size", ch3?.kind === 'chart' && ch3.chart.plots[0].dir === 'bar' && ch3.chart.plots[0].series.map((x) => `${x.name}:${x.color}:${x.values.join('|')}`).join(' ') === 'Team A:#2F6FDE:8|12|5 Team B:#F28C28:6|9.2|4' && ch3.chart.textSize === 14);
+const ch5 = pres.slides[4].drawings.find((x) => x.kind === 'chart');
+check('pptx: bars sorted high to low read top to bottom (the category axis is reversed)', ch5?.kind === 'chart' && ch5.chart.axes.find((a) => a.kind === 'cat')?.reversed === true && ch5.chart.plots[0].series[0].categories[0] === 'Search');
+const grad = pres.slides[4].drawings.find((x) => x.name === 'Rounded Rectangle 3');
+check('pptx: a gradient fill keeps its colours and direction', grad?.kind === 'shape' && grad.paint.gradient?.stops.map((g) => g.color).join(' ') === '#E8F0FD #C7D8F7' && grad.paint.gradient.angle === 270);
+const tbl = pres.slides[5].drawings.find((x) => x.kind === 'table');
+check("pptx: a table: its grid, and the default style's look (accent header in white bold, banded rows)", tbl?.kind === 'table' && tbl.rows.length === 5 && tbl.cols.length === 3 && tbl.rows[0].cells[0].fill === '#4F81BD' && tbl.rows[0].cells[0].text.paragraphs[0].runs[0].color === '#FFFFFF' && tbl.rows[0].cells[0].text.paragraphs[0].runs[0].bold && tbl.rows[1].cells[0].fill !== tbl.rows[2].cells[0].fill && tbl.rows[3].cells[2].text.paragraphs[0].runs[0].text === 'December');
+const s7 = pres.slides[6].drawings;
+const pic = s7.find((x) => x.kind === 'picture');
+check('pptx: a picture cropped in PowerPoint keeps its crop (80 of 1200 and 80 of 800 pixels off each side)', pic?.kind === 'picture' && !!pic.crop && Math.abs(pic.crop[0] - 80 / 1200) < 1e-4 && Math.abs(pic.crop[1] - 0.1) < 1e-4 && pic.image.type === 'image/png');
+const tag = s7.find((x) => x.name === 'Rounded Rectangle 3');
+check('pptx: a rotated shape keeps its turn (8 degrees)', tag?.kind === 'shape' && tag.turn.rotation === 8);
+const ovals = s7.filter((x) => x.kind === 'shape' && x.geometry === 'ellipse');
+check("pptx: shapes in a group are placed through the group's own coordinates", ovals.length === 2 && ovals.every((o) => Math.abs(o.rect.x - 844.8) < 0.5) && Math.abs(ovals[1].rect.y - ovals[0].rect.y - 96) < 0.5);
+const s8 = pres.slides[7].drawings;
+const arrows = s8.filter((x) => x.kind === 'shape' && x.geometry === 'line');
+check('pptx: connectors are lines with an arrowhead at the end', arrows.length === 2 && arrows.every((a) => a.kind === 'shape' && a.line?.tail === 'triangle' && a.line.color === '#5C6475'));
+const list = s8.find((x) => x.kind === 'shape' && x.text?.paragraphs[0].bullet?.char === '1.');
+check('pptx: a numbered list counts 1. 2. 3. with a hanging indent', list?.kind === 'shape' && list.text?.paragraphs.map((p) => p.bullet?.char).join(' ') === '1. 2. 3.' && list.text.paragraphs[0].indent < 0);
+check('pptx: nothing on the sample is listed as not drawn', pres.slides.every((x) => x.missing.length === 0), pres.slides.map((x) => x.missing.join(',')).join(' / '));
+// a chart with no text settings takes PowerPoint's default size (18 pt), not Excel's (10 pt)
+const plain = { ...pz };
+for (const k of Object.keys(plain)) if (k.startsWith('ppt/charts/')) plain[k] = strToU8(dec.decode(plain[k]).replace(/<c:txPr>.*?<\/c:txPr>/gs, ''));
+const plainCh = readPresentation(zipSync(plain)).slides[2].drawings.find((x) => x.kind === 'chart');
+check("pptx: a chart with no text settings uses PowerPoint's default size (18 pt)", plainCh?.kind === 'chart' && plainCh.chart.textSize === 18, String(plainCh?.kind === 'chart' && plainCh.chart.textSize));
+// a dark design: the master's colour map swaps background and text
+const dark = { ...pz };
+dark['ppt/slideMasters/slideMaster1.xml'] = strToU8(masterXml.replace(/<p:clrMap [^>]*\/>/, '<p:clrMap bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'));
+const darkPres = readPresentation(zipSync(dark));
+const darkTitle = darkPres.slides[1].drawings.find((x) => x.name === 'Title 1');
+check("pptx: the master's colour map is followed (a dark design: dark background, light default text)", darkPres.slides[1].background?.color === '#000000' && darkTitle?.kind === 'shape' && darkTitle.text?.paragraphs[0].runs[0].color === '#FFFFFF', `${darkPres.slides[1].background?.color} ${darkTitle?.kind === 'shape' && darkTitle.text?.paragraphs[0].runs[0].color}`);
+// one reader for both kinds
+check('open: a .pptx is read as a presentation and an .xlsx as a workbook', readOfficeFile(deckBytes).kind === 'pptx' && readOfficeFile(sampleBytes).kind === 'xlsx');
+check('open: a zip that is neither says so', throwsWith(() => readOfficeFile(zipSync({ 'word/document.xml': strToU8('<w/>') })), /no slides or sheets/));
+check('pptx: a file with no presentation in it says so', throwsWith(() => readPresentation(zipSync({ 'xl/x.xml': strToU8('<x/>') })), /no presentation/));
+
+const all: Deck[] = [deck, stripped, small, printed, big, tableBook, pres];
 check('nothing read says undefined or NaN anywhere', all.every((d) => !/undefined|NaN/.test(JSON.stringify(d.slides.map((s) => s.cells.map((c) => c.text))))));
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

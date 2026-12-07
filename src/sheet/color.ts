@@ -4,8 +4,11 @@
 import type { XNode } from './xml.ts';
 import { attr } from './xml.ts';
 
-/** The theme's twelve colours, in the order they appear in the file: dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink. */
-export type ThemeColors = string[];
+/**
+ * The theme's twelve colours, in the order they appear in the file: dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink. A
+ * PowerPoint slide also carries its master's colour map (bg1 -> lt1, tx1 -> dk1 and so on; a dark design swaps them).
+ */
+export type ThemeColors = string[] & { clrMap?: Record<string, string> };
 
 /** Office's default theme, used when a file has none. */
 export const DEFAULT_THEME: ThemeColors = ['#000000', '#FFFFFF', '#44546A', '#E7E6E6', '#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47', '#0563C1', '#954F72'];
@@ -154,7 +157,8 @@ export function drawingColor(node: XNode | undefined, theme: ThemeColors): DrawC
       hex = '#' + (attr(node, 'val') ?? '000000').toUpperCase();
       break;
     case 'schemeClr': {
-      const i = SCHEME[attr(node, 'val') ?? ''];
+      const name = attr(node, 'val') ?? '';
+      const i = SCHEME[theme.clrMap?.[name] ?? name];
       hex = i === undefined ? undefined : theme[i];
       break;
     }

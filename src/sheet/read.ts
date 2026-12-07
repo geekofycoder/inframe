@@ -6,13 +6,14 @@
 // (charts, pictures, shapes), the charts, and the pictures. Formulas are not calculated: Excel saves the last result of every
 // formula in the file, and that is what is shown.
 
-import { unzipSync } from 'fflate';
 import { cellColor, drawingColor, css, readTheme } from './color.ts';
 import type { ThemeColors } from './color.ts';
 import { builtinFormat, formatColorFor, formatValue } from './numfmt.ts';
 import { readChart } from './chart.ts';
 import type { CellLookup } from './chart.ts';
-import type { Cell, CellStyle, Deck, Drawing, Font, Merge, Rect, ShapeText, Slide } from './types.ts';
+import type { Cell, CellStyle, Deck, Drawing, Font, Merge, Rect, Slide } from './types.ts';
+import { lineOf, paintOf, styleColor, textBodyOf } from './drawingml.ts';
+import { OfficeError, unzipOffice } from './zip.ts';
 import { attr, child, children, descendants, parseXml, path, relId, unwrapAlternate } from './xml.ts';
 import type { XNode } from './xml.ts';
 
@@ -22,23 +23,16 @@ export const LIMITS = { rows: 300, cols: 60, width: 6000, height: 9000, slides: 
 const EMU_PER_PX = 9525;
 const PT_TO_PX = 96 / 72;
 
-export class WorkbookError extends Error {}
+/** The same as OfficeError: kept under its old name for callers that only read workbooks. */
+export const WorkbookError = OfficeError;
 
-/** Opens the file. Throws WorkbookError with a sentence a person can act on when it is not a readable .xlsx. */
+/** Opens an .xlsx. Throws OfficeError with a sentence a person can act on when it is not a readable workbook. */
 export function readWorkbook(bytes: Uint8Array): Deck {
-  if (bytes.length >= 8 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
-    throw new WorkbookError('This is an older .xls file or a password-protected one. Open it in Excel and save it as .xlsx, without a password.');
-  }
-  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new WorkbookError('This is not an .xlsx file.');
-  let files: Record<string, Uint8Array>;
-  try {
-    files = unzipSync(bytes, {
-      filter: (f) => f.originalSize < 80_000_000 && /^(\[Content_Types\]\.xml|xl\/(workbook\.xml|styles\.xml|sharedStrings\.xml|_rels\/|theme\/|worksheets\/|chartsheets\/|drawings\/|charts\/|media\/|tables\/))/.test(f.name),
-    });
-  } catch {
-    throw new WorkbookError('The file could not be opened. It may be damaged, or not an .xlsx file.');
-  }
-  if (!files['xl/workbook.xml']) throw new WorkbookError('This file has no workbook in it. Is it an Excel .xlsx file (not .xlsm, .xlsb or .csv)?');
+  return readWorkbookFiles(unzipOffice(bytes));
+}
+
+export function readWorkbookFiles(files: Record<string, Uint8Array>): Deck {
+  if (!files['xl/workbook.xml']) throw new OfficeError('This file has no workbook in it. Is it an Excel .xlsx file (not .xlsb or .csv)?');
   return new Reader(files).read();
 }
 
@@ -685,7 +679,7 @@ class Reader {
         const bytes = media ? this.files[media] : undefined;
         const type = media ? imageType(media) : null;
         if (!bytes || !type) return miss('picture in a format a browser cannot show (EMF or WMF)');
-        out.push({ kind: 'picture', rect, image: { bytes, type }, name: attr(path(node, 'nvPicPr', 'cNvPr'), 'name') ?? 'Picture' });
+        out.push({ kind: 'picture', rect, image: { bytes, type }, name: attr(path(node, 'nvPicPr', 'cNvPr'), 'name') ?? 'Picture', turn: { rotation: 0, flipH: false, flipV: false } });
         return;
       }
       if (node.local === 'sp') {
@@ -735,56 +729,37 @@ class Reader {
 
   private shape(node: XNode, rect: Rect, sheetName: string): Drawing | null {
     const spPr = child(node, 'spPr');
-    const geometry = attr(child(spPr, 'prstGeom'), 'prst') ?? (child(spPr, 'custGeom') ? 'rect' : 'rect');
-    const fillNode = child(spPr, 'solidFill');
-    const noFill = !!child(spPr, 'noFill');
-    const ln = child(spPr, 'ln');
     const style = child(node, 'style');
-    const fill = noFill ? undefined : fillNode ? css(drawingColor(fillNode.children[0], this.theme)) : child(style, 'fillRef') && !child(spPr, 'gradFill') ? css(drawingColor(child(style, 'fillRef')?.children[0], this.theme)) : undefined;
-    const lineNone = !!child(ln, 'noFill');
-    const lineColor = lineNone ? undefined : child(ln, 'solidFill') ? css(drawingColor(child(ln, 'solidFill')?.children[0], this.theme)) : child(style, 'lnRef') ? css(drawingColor(child(style, 'lnRef')?.children[0], this.theme)) : undefined;
-    const lineWidth = Number(attr(ln, 'w') ?? 9525) / 12700;
-    const defaultColor = css(drawingColor(child(style, 'fontRef')?.children[0], this.theme)) ?? '#000000';
-
-    const text: ShapeText[] = [];
-    const link = attr(node, 'textlink');
+    const geometry = attr(child(spPr, 'prstGeom'), 'prst') ?? 'rect';
+    const p = paintOf(spPr, this.theme);
+    const paint = p.set ? { color: p.color, gradient: p.gradient } : { color: styleColor(style, 'fillRef', this.theme) };
+    let line = lineOf(child(spPr, 'ln'), this.theme, styleColor(style, 'lnRef', this.theme));
+    if (line === undefined) {
+      const c = styleColor(style, 'lnRef', this.theme);
+      line = c ? { color: c, width: 1, dash: null } : null;
+    }
     const body = child(node, 'txBody');
-    if (link) {
-      // the shape shows a cell's value ("=$B$6" in Excel's formula bar)
+    const fonts = { major: 'Calibri Light', minor: 'Calibri' };
+    const text = textBodyOf(body, [], () => [], this.theme, fonts, { size: 11, color: styleColor(style, 'fontRef', this.theme) ?? '#000000', font: 'Calibri' });
+    const link = attr(node, 'textlink');
+    if (text && link) {
+      // the shape shows a cell's value ("=$B$6" in Excel's formula bar), in the look of its first run
       const { sheet, range } = splitSheetRef(link);
       const rc = parseRef(range.split(':')[0]);
       const v = rc ? this.lookup(sheet ?? sheetName, rc[0], rc[1]) : undefined;
-      const first = descendants(body, 'rPr')[0] ?? descendants(body, 'endParaRPr')[0];
-      text.push(this.run(v?.text ?? '', first, attr(child(descendants(body, 'p')[0], 'pPr'), 'algn'), defaultColor));
-    } else if (body) {
-      for (const p of children(body, 'p')) {
-        const algn = attr(child(p, 'pPr'), 'algn');
-        const runs = p.children.filter((r) => r.local === 'r' || r.local === 'fld');
-        const t = runs.map((r) => child(r, 't')?.text ?? '').join('');
-        const rPr = child(runs[0], 'rPr') ?? child(p, 'endParaRPr');
-        text.push(this.run(t, rPr, algn, defaultColor));
-      }
-      while (text.length && !text[text.length - 1].text) text.pop();
+      const first = text.paragraphs[0];
+      const look = first?.runs[0] ?? { text: '', size: first?.emptySize ?? 11, bold: false, italic: false, underline: false, strike: false, color: '#000000', font: 'Calibri' };
+      text.paragraphs = [{ ...(first ?? { align: 'l', marL: 0, indent: 0, spaceBefore: 0, spaceAfter: 0, lineSpacing: 1, emptySize: 11 }), runs: [{ ...look, text: v?.text ?? '' }] }];
+    }
+    // Excel's "centre the text block": paragraphs not set to an alignment are centred
+    if (text && attr(child(body, 'bodyPr'), 'anchorCtr') === '1') {
+      const ps = children(body, 'p');
+      text.paragraphs.forEach((para, i) => {
+        if (attr(child(ps[i], 'pPr'), 'algn') === undefined) para.align = 'ctr';
+      });
     }
     const name = attr(path(node, 'nvSpPr', 'cNvPr'), 'name') ?? 'Shape';
-    const bodyPr = child(body, 'bodyPr');
-    if (attr(bodyPr, 'anchorCtr') === '1') for (const t of text) if (t.align === 'l') t.align = 'ctr'; // the text block is centred
-    const a = attr(bodyPr, 'anchor');
-    const ins = (k: string, d: number): number => Number(attr(bodyPr, k) ?? d) / EMU_PER_PX;
-    return { kind: 'shape', rect, name, geometry, fill, line: lineColor, lineWidth, text, anchor: a === 'ctr' ? 'ctr' : a === 'b' ? 'b' : 't', inset: [ins('lIns', 91440), ins('tIns', 45720), ins('rIns', 91440), ins('bIns', 45720)] };
-  }
-
-  private run(text: string, rPr: XNode | undefined, algn: string | undefined, fallbackColor: string): ShapeText {
-    const sz = Number(attr(rPr, 'sz') ?? 1100) / 100;
-    const fill = child(rPr, 'solidFill');
-    return {
-      text,
-      size: sz || 11,
-      bold: attr(rPr, 'b') === '1',
-      italic: attr(rPr, 'i') === '1',
-      color: (fill ? css(drawingColor(fill.children[0], this.theme)) : undefined) ?? fallbackColor,
-      align: algn === 'ctr' ? 'ctr' : algn === 'r' ? 'r' : 'l',
-    };
+    return { kind: 'shape', rect, name, geometry, adj: [], paint, line: line ?? undefined, text, turn: { rotation: 0, flipH: false, flipV: false } };
   }
 }
 

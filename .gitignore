@@ -2,3 +2,8 @@ node_modules/
 dist/
 .DS_Store
 /sample-dashboard.xlsx
+# private: decks built from internal notes (names, internal data). Never commit or publish these.
+/local/
+/*.pptx
+/slides_design.txt
+__pycache__/

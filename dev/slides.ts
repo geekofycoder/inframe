@@ -1,15 +1,15 @@
 // Development only: draws every slide of a workbook on one page, for looking at with the eye or a screenshot.
-// npm run dev, then http://localhost:5173/dev/slides.html (?file=/some.xlsx&scale=1). Not part of the build.
-import { readWorkbook } from '../src/sheet/read.ts';
+// npm run dev, then http://localhost:5173/dev/slides.html (?file=/some.pptx or .xlsx, &scale=1). Not part of the build.
+import { readOfficeFile } from '../src/sheet/open.ts';
 import { decodePictures, drawSlide } from '../src/sheet/draw-sheet.ts';
 
 const q = new URLSearchParams(location.search);
-const file = q.get('file') ?? '/sample-dashboard.xlsx';
+const file = q.get('file') ?? '/sample-deck.pptx';
 const scale = Number(q.get('scale') ?? 1);
 const status = document.getElementById('status')!;
 const bytes = new Uint8Array(await (await fetch(file)).arrayBuffer());
 const t0 = performance.now();
-const deck = readWorkbook(bytes);
+const deck = readOfficeFile(bytes);
 const t1 = performance.now();
 const times: string[] = [];
 for (const slide of deck.slides) {

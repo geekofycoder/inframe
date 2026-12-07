@@ -59,21 +59,97 @@ export interface Merge {
 
 export type Drawing =
   | { kind: 'chart'; rect: Rect; chart: ChartModel; name: string; label: string; /** The chart and the heading above it, for zooming to. */ focus: Rect }
-  | { kind: 'picture'; rect: Rect; image: { bytes: Uint8Array; type: string }; name: string }
-  | { kind: 'shape'; rect: Rect; name: string; geometry: string; fill?: string; line?: string; lineWidth: number; text: ShapeText[]; anchor: 't' | 'ctr' | 'b'; inset: [number, number, number, number] };
+  | { kind: 'picture'; rect: Rect; image: { bytes: Uint8Array; type: string }; name: string; /** Cropped off each side, as shares of the picture: left, top, right, bottom. */ crop?: [number, number, number, number]; turn: Turn }
+  | { kind: 'shape'; rect: Rect; name: string; geometry: string; /** The geometry's adjust values (rounding, arrow head size), as Office stores them (0 to 100000). */ adj: number[]; paint: Paint; line?: LineStyle; text?: TextBody; turn: Turn }
+  | { kind: 'table'; rect: Rect; name: string; cols: number[]; rows: TableRow[] };
 
-export interface ShapeText {
+/** Rotation in degrees (clockwise) and mirroring. */
+export interface Turn {
+  rotation: number;
+  flipH: boolean;
+  flipV: boolean;
+}
+
+/** A fill: a solid colour, a gradient (angle in degrees, stops from 0 to 1), or nothing. */
+export interface Paint {
+  color?: string;
+  gradient?: { angle: number; stops: { pos: number; color: string }[] };
+}
+
+export interface LineStyle {
+  color: string;
+  /** Pixels. */
+  width: number;
+  /** Dash pattern as multiples of the width, or null for a solid line. */
+  dash: number[] | null;
+  /** Arrow ends ('triangle', 'arrow', 'stealth', 'oval', 'diamond'), at the start and the end of the line. */
+  head?: string;
+  tail?: string;
+}
+
+/** Text in a shape or a table cell. Sizes in points, distances in pixels. */
+export interface TextBody {
+  paragraphs: Paragraph[];
+  anchor: 't' | 'ctr' | 'b';
+  /** Space inside the box: left, top, right, bottom. */
+  inset: [number, number, number, number];
+  wrap: boolean;
+  /** PowerPoint's "shrink text on overflow": sizes are multiplied by fontScale and line spacing reduced by this share. */
+  fontScale: number;
+  spacingReduction: number;
+}
+
+export interface Paragraph {
+  runs: TextRun[];
+  align: 'l' | 'ctr' | 'r' | 'just';
+  /** Left margin of the paragraph, and the first line's indent from it (negative for a hanging bullet). */
+  marL: number;
+  indent: number;
+  bullet?: { char: string; color?: string; font?: string; sizePct: number };
+  /** Space before and after, in points. */
+  spaceBefore: number;
+  spaceAfter: number;
+  /** Line spacing as a share of the normal line (1 = single), or in points when `lineSpacingPt` is set. */
+  lineSpacing: number;
+  lineSpacingPt?: number;
+  /** The size of an empty paragraph's line (from its end-of-paragraph properties). */
+  emptySize: number;
+}
+
+export interface TextRun {
+  /** "\n" for a line break inside the paragraph. */
   text: string;
   size: number;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strike: boolean;
   color: string;
-  align: 'l' | 'ctr' | 'r';
+  font: string;
+  /** Letter case: 'all' for capitals. */
+  caps?: 'all' | 'small';
+}
+
+export interface TableRow {
+  height: number;
+  cells: TableCell[];
+}
+
+export interface TableCell {
+  text: TextBody;
+  fill?: string;
+  borders: { l?: LineStyle; r?: LineStyle; t?: LineStyle; b?: LineStyle };
+  /** Columns and rows this cell covers; a cell covered by another one is `hidden`. */
+  span: number;
+  rowSpan: number;
+  hidden: boolean;
 }
 
 export interface Slide {
   name: string;
-  kind: 'worksheet' | 'chartsheet';
+  kind: 'worksheet' | 'chartsheet' | 'slide';
+  /** A presentation slide's background (worksheets have none: white, with their cells' fills). */
+  background?: Paint & { image?: { bytes: Uint8Array; type: string } };
   /** Pixels at 100% zoom. */
   width: number;
   height: number;
@@ -99,7 +175,7 @@ export interface Slide {
 
 export interface Deck {
   slides: Slide[];
-  /** Sheets that are not slides, and why ("hidden"). */
+  /** Sheets or slides that are not shown, and why ("hidden"). */
   skipped: { name: string; why: string }[];
 }
 

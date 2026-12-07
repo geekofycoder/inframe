@@ -1,37 +1,27 @@
 {
-  "name": "hand-globe",
+  "name": "inframe",
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "A 3D globe you open, move, resize and spin with your hands, in the browser, with a webcam.",
+  "description": "Present PowerPoint and Excel slides inside your own Google Meet video, beside you; move them with your hand.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-gestures.mts && node scripts/check-geo.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts",
+    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts",
     "test:browser": "node scripts/browser-check.mjs",
+    "test:live": "SITE_URL=https://geekofycoder.github.io/inframe node scripts/browser-check.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "test:live": "SITE_URL=https://geekofycoder.github.io/hand-globe node scripts/browser-check.mjs",
-    "data": "node scripts/build-country-data.mjs",
-    "test:meet": "node scripts/meet-check.mjs",
-    "sample": "python3 scripts/build-sample-dashboard.py"
+    "sample": "python3 scripts/build-sample-dashboard.py && python3 scripts/build-sample-deck.py"
   },
   "devDependencies": {
-    "@types/d3-geo": "3.1.1",
-    "@types/geojson": "7946.0.16",
-    "@types/three": "0.187.0",
-    "@types/topojson-client": "3.1.5",
     "playwright-core": "1.65.2",
     "typescript": "5.9.3",
     "vite": "8.3.8"
   },
   "dependencies": {
-    "d3-geo": "3.1.2",
     "fflate": "0.8.3",
-    "ssf": "0.11.2",
-    "three": "0.187.0",
-    "topojson-client": "3.1.0",
-    "world-atlas": "2.0.2"
+    "ssf": "0.11.2"
   }
 }

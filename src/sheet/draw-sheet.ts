@@ -3,6 +3,7 @@
 // when the file is opened; the video only ever copies parts of it.
 
 import { drawChart } from './draw-chart.ts';
+import { drawBackground, drawPicture, drawShape, drawTable } from './draw-shapes.ts';
 import { fillTextScaled, fontFor, measureScaled } from './fonts.ts';
 import type { Ctx } from './fonts.ts';
 import type { BorderEdge, Cell, Drawing, Merge, Rect, Slide } from './types.ts';
@@ -15,30 +16,31 @@ export function slideScale(slide: Slide, maxPixels = 16_000_000): number {
   return Math.max(0.25, s);
 }
 
-/** Decodes the pictures on a slide. Pictures that fail to decode are left out. */
-export async function decodePictures(slide: Slide): Promise<Map<Drawing, ImageBitmap>> {
-  const out = new Map<Drawing, ImageBitmap>();
-  await Promise.all(
-    slide.drawings.map(async (d) => {
-      if (d.kind !== 'picture') return;
-      try {
-        const buf = new ArrayBuffer(d.image.bytes.byteLength);
-        new Uint8Array(buf).set(d.image.bytes);
-        out.set(d, await createImageBitmap(new Blob([buf], { type: d.image.type })));
-      } catch {
-        // an image the browser cannot read: left out
-      }
-    }),
-  );
+/** Decodes the pictures on a slide (and its background picture, keyed by the slide). Pictures that fail to decode are left out. */
+export async function decodePictures(slide: Slide): Promise<Map<object, ImageBitmap>> {
+  const out = new Map<object, ImageBitmap>();
+  const decode = async (key: object, image: { bytes: Uint8Array; type: string }): Promise<void> => {
+    try {
+      const buf = new ArrayBuffer(image.bytes.byteLength);
+      new Uint8Array(buf).set(image.bytes);
+      out.set(key, await createImageBitmap(new Blob([buf], { type: image.type })));
+    } catch {
+      // an image the browser cannot read: left out
+    }
+  };
+  const jobs = slide.drawings.map((d) => (d.kind === 'picture' ? decode(d, d.image) : Promise.resolve()));
+  if (slide.background?.image) jobs.push(decode(slide, slide.background.image));
+  await Promise.all(jobs);
   return out;
 }
 
 /** Draws the slide onto a canvas of size (width*scale, height*scale). */
-export function drawSlide(ctx: Ctx, slide: Slide, scale: number, pictures: Map<Drawing, ImageBitmap>): void {
+export function drawSlide(ctx: Ctx, slide: Slide, scale: number, pictures: Map<object, ImageBitmap>): void {
   ctx.save();
   ctx.scale(scale, scale);
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, slide.width, slide.height);
+  if (slide.kind === 'slide') drawBackground(ctx, slide, pictures.get(slide));
   if (slide.kind === 'worksheet') {
     const mergeAt = mergeIndex(slide.merges);
     if (slide.gridLines) drawGrid(ctx, slide, scale);
@@ -51,9 +53,11 @@ export function drawSlide(ctx: Ctx, slide: Slide, scale: number, pictures: Map<D
     try {
       if (d.kind === 'picture') {
         const img = pictures.get(d);
-        if (img) ctx.drawImage(img, d.rect.x, d.rect.y, d.rect.w, d.rect.h);
+        if (img) drawPicture(ctx, d, img);
       } else if (d.kind === 'chart') {
         drawChart(ctx, d.chart, d.rect);
+      } else if (d.kind === 'table') {
+        drawTable(ctx, d);
       } else {
         drawShape(ctx, d);
       }
@@ -307,47 +311,4 @@ function wrapText(ctx: Ctx, text: string, width: number, scaleX: number): string
     out.push(line.trimEnd());
   }
   return out;
-}
-
-function drawShape(ctx: Ctx, d: Extract<Drawing, { kind: 'shape' }>): void {
-  const r = d.rect;
-  ctx.beginPath();
-  if (d.geometry === 'ellipse') {
-    ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
-  } else if (d.geometry === 'roundRect' || d.geometry === 'snip1Rect' || d.geometry === 'round1Rect' || d.geometry === 'round2SameRect') {
-    const rad = Math.min(r.w, r.h) * 0.16667;
-    ctx.roundRect(r.x, r.y, r.w, r.h, rad);
-  } else {
-    ctx.rect(r.x, r.y, r.w, r.h);
-  }
-  if (d.fill) {
-    ctx.fillStyle = d.fill;
-    ctx.fill();
-  }
-  if (d.line) {
-    ctx.strokeStyle = d.line;
-    ctx.lineWidth = Math.max(0.75, d.lineWidth * PT);
-    ctx.stroke();
-  }
-  if (!d.text.length) return;
-  const [li, ti, ri, bi] = d.inset;
-  const inner = { x: r.x + li, y: r.y + ti, w: Math.max(1, r.w - li - ri), h: Math.max(1, r.h - ti - bi) };
-  const lines = d.text.map((t) => ({ t, px: t.size * PT }));
-  const total = lines.reduce((s, l) => s + l.px * 1.2, 0);
-  let y = d.anchor === 'ctr' ? inner.y + (inner.h - total) / 2 : d.anchor === 'b' ? inner.y + inner.h - total : inner.y;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(r.x, r.y, r.w, r.h);
-  ctx.clip();
-  ctx.textBaseline = 'alphabetic';
-  for (const { t, px } of lines) {
-    const f = fontFor('Calibri', px, t.bold, t.italic);
-    ctx.font = f.font;
-    ctx.fillStyle = t.color;
-    ctx.textAlign = t.align === 'ctr' ? 'center' : t.align === 'r' ? 'right' : 'left';
-    const x = t.align === 'ctr' ? inner.x + inner.w / 2 : t.align === 'r' ? inner.x + inner.w : inner.x;
-    fillTextScaled(ctx, t.text, x, y + px * 0.95, f.scaleX);
-    y += px * 1.2;
-  }
-  ctx.restore();
 }

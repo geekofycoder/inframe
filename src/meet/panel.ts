@@ -1,32 +1,19 @@
-// The small panel the bookmark adds to Meet. Two tabs: Globe (a button to show the globe in your video, a box to pick a country
-// by name, and the facts about the country in a form you can read) and Dashboard (an Excel file shown as slides, see
-// deck-panel.ts). Under both, a small copy of the video everyone else sees, the right way round. It is in a shadow root so
+// The panel the bookmark adds to Meet: whether it is working, the presentation controls (deck-panel.ts), a small copy of the
+// video everyone else sees (the right way round, as Meet's own preview is a mirror), and the keys. It is in a shadow root so
 // Meet's styles do not touch it, and made with the DOM's own calls (no HTML strings) because Meet requires Trusted Types.
+//
+// Keys work only while the panel has focus (click on it), so typing in Meet's chat never changes a slide; a "Keys on" badge in
+// the title bar shows when they do. Drag the title bar to move the panel (the arrow keys on it move it too); click it to fold.
 
-import type { FactCard } from '../globe/facts.ts';
+import { BRAND } from '../brand.ts';
 import { createDeckSection } from './deck-panel.ts';
 import type { DeckActions } from './deck-panel.ts';
 import type { DeckInfo } from './deck.ts';
-
-export type Tab = 'globe' | 'dashboard';
-
-export interface PanelActions {
-  toggleGlobe(): void;
-  pick(text: string): void;
-  clear(): void;
-  size(diameter: number): void;
-  place(where: 'left' | 'centre' | 'right'): void;
-  slowTurn(on: boolean): void;
-}
 
 export interface PanelInfo {
   state: 'busy' | 'warn' | 'live' | 'error';
   status: string;
   hint: string;
-  open: boolean;
-  size: number;
-  slowTurn: boolean;
-  fact: FactCard | null;
   deck: DeckInfo;
 }
 
@@ -34,11 +21,11 @@ export interface Panel {
   host: HTMLElement;
   update(info: PanelInfo): void;
   setOpen(open: boolean): void;
-  /** The small copy of the video others see. Draw on it a few times a second while the panel is open. */
+  /** The small copy of the video others see. Draw on it a few times a second while it is shown. */
   preview: HTMLCanvasElement;
   previewShown(): boolean;
-  tab(): Tab;
-  setTab(tab: Tab): void;
+  /** Whether the panel has focus, so its keys work. */
+  keysActive(): boolean;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -48,10 +35,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node;
 }
 
-const POSITION_KEY = 'hand-globe:panel-position';
-const OPEN_KEY = 'hand-globe:panel-open';
-const TAB_KEY = 'hand-globe:panel-tab';
-const PREVIEW_KEY = 'hand-globe:preview-open';
+const POSITION_KEY = `${BRAND.id}:panel-position`;
+const OPEN_KEY = `${BRAND.id}:panel-open`;
+const PREVIEW_KEY = `${BRAND.id}:preview-open`;
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -70,127 +56,24 @@ function write(key: string, value: unknown): void {
   }
 }
 
-export function createPanel(actions: PanelActions, titles: string[], deckActions: DeckActions): Panel {
+export function createPanel(actions: DeckActions): Panel {
   const host = el('div');
-  host.id = 'hand-globe-panel';
+  host.id = `${BRAND.id}-panel`;
   const root = host.attachShadow({ mode: 'open' });
   const style = el('style', undefined, CSS);
 
   const statusText = el('span', 'status-text', 'Starting…');
+  const keysBadge = el('span', 'keys', 'Keys on');
+  keysBadge.title = 'The panel has focus: ← → change slide, ↑ ↓ size, + − zoom, P show or hide, S snapshot, E switch Entire and Specific.';
   const head = el('button', 'head');
   head.type = 'button';
   head.setAttribute('aria-expanded', 'true');
   head.title = 'Drag to move. Click to show or hide. Arrow keys move it too.';
-  head.append(el('span', 'dot'), el('span', 'title', 'Hand globe'), statusText);
+  head.append(el('span', 'dot'), el('span', 'title', BRAND.name), keysBadge, statusText);
 
   const hint = el('p', 'hint');
   hint.hidden = true;
-  const main = el('button', 'main', 'Show globe in my video');
-  main.type = 'button';
-  main.addEventListener('click', () => actions.toggleGlobe());
-
-  const list = el('datalist');
-  list.id = 'countries';
-  list.append(...titles.map((t) => Object.assign(el('option'), { value: t })));
-  const input = el('input');
-  input.setAttribute('list', 'countries');
-  input.placeholder = 'Type a country';
-  input.autocomplete = 'off';
-  input.setAttribute('aria-label', 'Country');
-  const go = (): void => actions.pick(input.value);
-  input.addEventListener('change', go);
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation(); // keys typed here are not Meet's shortcuts
-    if (e.key === 'Enter') go();
-  });
-  input.addEventListener('keyup', (e) => e.stopPropagation());
-  const pickRow = el('label', 'field');
-  pickRow.append(el('span', undefined, 'Country'), input, list);
-
-  const range = el('input');
-  range.type = 'range';
-  range.min = '0.25';
-  range.max = '0.9';
-  range.step = '0.01';
-  range.setAttribute('aria-label', 'Size of the globe');
-  range.addEventListener('input', () => actions.size(Number(range.value)));
-  const sizeRow = el('label', 'field');
-  sizeRow.append(el('span', undefined, 'Size'), range);
-
-  const places = el('div', 'row');
-  for (const [text, where] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
-    const b = el('button', 'small', text);
-    b.type = 'button';
-    b.addEventListener('click', () => actions.place(where));
-    places.append(b);
-  }
-  const placeRow = el('div', 'field');
-  placeRow.append(el('span', undefined, 'Place'), places);
-
-  const spin = el('input');
-  spin.type = 'checkbox';
-  spin.addEventListener('change', () => actions.slowTurn(spin.checked));
-  const spinRow = el('label', 'check');
-  spinRow.append(spin, el('span', undefined, 'Turn slowly'));
-
-  const factTitle = el('h2');
-  const factPlace = el('p', 'place');
-  const factList = el('dl');
-  const factText = el('p', 'text');
-  const factSource = el('p', 'source');
-  const clear = el('button', 'small', 'Clear');
-  clear.type = 'button';
-  clear.addEventListener('click', () => actions.clear());
-  const fact = el('section', 'fact');
-  fact.hidden = true;
-  fact.append(factTitle, factPlace, factList, factText, factSource, clear);
-
-  const globeBody = el('div', 'pane');
-  globeBody.id = 'pane-globe';
-  globeBody.setAttribute('role', 'tabpanel');
-  globeBody.append(main, pickRow, sizeRow, placeRow, spinRow, fact);
-
-  const deck = createDeckSection(deckActions);
-  const deckBody = el('div', 'pane');
-  deckBody.id = 'pane-dashboard';
-  deckBody.setAttribute('role', 'tabpanel');
-  deckBody.append(deck.section);
-
-  // ---- the tabs
-  const tabs = el('div', 'tabs');
-  tabs.setAttribute('role', 'tablist');
-  const tabButtons = new Map<Tab, HTMLButtonElement>();
-  let current: Tab = read<Tab>(TAB_KEY, 'globe') === 'dashboard' ? 'dashboard' : 'globe';
-  for (const [t, text] of [['globe', 'Globe'], ['dashboard', 'Dashboard']] as const) {
-    const b = el('button', 'tab', text);
-    b.type = 'button';
-    b.setAttribute('role', 'tab');
-    b.setAttribute('aria-controls', `pane-${t}`);
-    b.addEventListener('click', () => setTab(t));
-    b.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      e.preventDefault();
-      e.stopPropagation();
-      const other: Tab = t === 'globe' ? 'dashboard' : 'globe';
-      setTab(other);
-      tabButtons.get(other)?.focus();
-    });
-    tabButtons.set(t, b);
-    tabs.append(b);
-  }
-  function setTab(t: Tab): void {
-    current = t;
-    write(TAB_KEY, t);
-    for (const [k, b] of tabButtons) {
-      b.setAttribute('aria-selected', String(k === t));
-      b.tabIndex = k === t ? 0 : -1;
-    }
-    globeBody.hidden = t !== 'globe';
-    deckBody.hidden = t !== 'dashboard';
-    foot.textContent = t === 'globe'
-      ? 'Everyone in the call sees the globe. Your own preview in Meet is a mirror, so writing on it looks backwards.'
-      : 'Hands: pinch with both hands together, then pull them apart, to open it. Hold up two fingers and move your hand to move it. To resize it, curl your middle, ring and little fingers on one hand, then spread your thumb and index finger apart (bigger) or bring them together (smaller). Swipe a flat open hand to your left for the next sheet, to your right for the previous one. While this tab is open, your hands do not reach the globe. Your own preview in Meet is a mirror; others see the writing the right way round.';
-  }
+  const deck = createDeckSection(actions, root);
 
   // ---- what others see: the video that is sent, not mirrored
   const preview = el('canvas', 'preview');
@@ -213,8 +96,7 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
   previewBlock.hidden = true; // shown only while something is in the video
   previewBlock.append(previewToggle, preview);
 
-  // The dashboard card can be dragged on the preview, and resized by scrolling on it. The preview is the sent video (not
-  // mirrored), so the card moves the way the mouse does.
+  // the card can be dragged on the preview, and resized by scrolling on it; the preview is not mirrored, so it moves the way the mouse does
   let deckNow: DeckInfo | null = null;
   const overCard = (e: PointerEvent | WheelEvent): boolean => {
     const c = deckNow?.card;
@@ -243,7 +125,7 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
       return;
     }
     const b = preview.getBoundingClientRect();
-    deckActions.dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
+    actions.dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
     previewDrag.x = e.clientX;
     previewDrag.y = e.clientY;
   });
@@ -260,21 +142,40 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     (e) => {
       if (!overCard(e)) return;
       e.preventDefault();
-      deckActions.resizeBy(Math.exp(-e.deltaY * 0.0025));
+      actions.resizeBy(Math.exp(-e.deltaY * 0.0025));
     },
     { passive: false },
   );
 
-  const foot = el('p', 'foot');
+  const foot = el('p', 'foot', 'Click the panel, then: ← → slide · ↑ ↓ size · + − zoom · P show or hide · S snapshot · E Entire or Specific. Hold up two fingers and move your hand to move the slide in your video. Your own Meet preview is a mirror; others see the writing the right way round.');
   const body = el('div', 'body');
-  body.append(tabs, hint, globeBody, deckBody, previewBlock, foot);
+  body.append(hint, deck.section, previewBlock, foot);
   const card = el('section', 'panel');
+  card.tabIndex = -1;
+  card.setAttribute('aria-label', `${BRAND.name} panel`);
   card.append(head, body);
   root.append(style, card);
   (document.body || document.documentElement).append(host);
-  setTab(current);
 
-  // an .xlsx dropped anywhere on the panel opens on the Dashboard tab
+  // ---- keys: only while the panel has focus. A click on the panel's background gives it focus.
+  card.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === card || t.classList.contains('body') || t.classList.contains('view') || t.classList.contains('ready') || t.classList.contains('note') || t.classList.contains('foot')) card.focus({ preventScroll: true });
+  });
+  card.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === head) return; // the title bar's arrow keys move the panel (its own handler)
+    if (t instanceof HTMLInputElement) {
+      if (t.type === 'range') e.stopPropagation(); // a slider keeps its own arrow keys
+      return;
+    }
+    if (deck.onKey(e)) {
+      e.preventDefault();
+      e.stopPropagation(); // keys used here are not Meet's shortcuts
+    }
+  });
+
+  // an .xlsx or .pptx dropped anywhere on the panel opens
   card.addEventListener('dragover', (e) => {
     if (!e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
@@ -289,9 +190,8 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
     e.preventDefault();
-    setTab('dashboard');
     setOpen(true);
-    deckActions.openFile(f);
+    actions.openFile(f);
   });
 
   const setOpen = (open: boolean): void => {
@@ -301,8 +201,10 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     keepInView();
   };
 
-  // ---- moving the panel: drag the title bar (or use the arrow keys on it). The spot is remembered, as in Gesture Reactions for Meet.
+  // ---- moving the panel: drag the title bar (or use the arrow keys on it). The spot is remembered, and the panel goes back
+  // to it whenever its size changes (pushed in by the window's edge while it is tall, it returns when it is shorter again).
   const MARGIN = 8;
+  let home: { x: number; y: number } | null = null;
   function place(x: number, y: number, save = false): void {
     const maxX = Math.max(MARGIN, window.innerWidth - card.offsetWidth - MARGIN);
     const maxY = Math.max(MARGIN, window.innerHeight - card.offsetHeight - MARGIN);
@@ -310,10 +212,14 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     const top = Math.round(Math.min(Math.max(y, MARGIN), maxY));
     card.style.left = `${left}px`;
     card.style.top = `${top}px`;
-    if (save) write(POSITION_KEY, { x: left, y: top });
+    if (save) {
+      write(POSITION_KEY, { x: left, y: top });
+      home = { x: left, y: top };
+    }
   }
   function keepInView(): void {
-    place(card.offsetLeft, card.offsetTop);
+    if (home) place(home.x, home.y);
+    else place(card.offsetLeft, card.offsetTop);
   }
 
   let drag: { id: number; dx: number; dy: number; x0: number; y0: number } | null = null;
@@ -322,8 +228,7 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     if (e.button !== 0) return;
     drag = { id: e.pointerId, dx: e.clientX - card.offsetLeft, dy: e.clientY - card.offsetTop, x0: e.clientX, y0: e.clientY };
     dragged = false;
-    // Take hold of the pointer at once, not after the first few pixels: a quick flick of the mouse can jump further in one step than
-    // the title bar is tall, and would leave it before the panel had hold of the pointer.
+    // take hold of the pointer at once: a quick flick can jump further in one step than the title bar is tall
     try {
       head.setPointerCapture(e.pointerId);
     } catch {
@@ -364,135 +269,124 @@ export function createPanel(actions: PanelActions, titles: string[], deckActions
     place(card.offsetLeft + move[0], card.offsetTop + move[1], true);
   });
   window.addEventListener('resize', keepInView);
-  // The panel grows when a country's facts appear; pull it back into view if that pushes it off the window.
   new ResizeObserver(() => keepInView()).observe(card);
 
-  setOpen(read(OPEN_KEY, true));
   const saved = read<{ x: number; y: number } | null>(POSITION_KEY, null);
-  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) place(saved.x, saved.y);
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) home = { x: saved.x, y: saved.y };
+  setOpen(read(OPEN_KEY, true));
 
-  let shownFact: FactCard | null = null;
   return {
     host,
     setOpen,
     preview,
     previewShown: () => !card.classList.contains('closed') && !previewBlock.hidden && previewOpen,
-    tab: () => current,
-    setTab,
+    keysActive: () => card.matches(':focus-within') && !deck.pickerOpen(),
     update(info) {
       deck.update(info.deck);
       deckNow = info.deck;
-      preview.title = info.deck.visible ? 'Drag the dashboard here to move it. Scroll on it to resize it.' : '';
-      previewBlock.hidden = !(info.open || info.deck.visible);
+      previewBlock.hidden = !info.deck.visible;
+      preview.title = info.deck.visible ? 'Drag the slide here to move it. Scroll on it to resize it.' : '';
       card.dataset.state = info.state;
       statusText.textContent = info.status;
       hint.hidden = !info.hint;
       hint.textContent = info.hint;
-      main.textContent = info.open ? 'Hide globe' : 'Show globe in my video';
-      main.setAttribute('aria-pressed', String(info.open));
-      if (document.activeElement !== range && root.activeElement !== range) range.value = String(info.size);
-      spin.checked = info.slowTurn;
-      if (info.fact !== shownFact) {
-        shownFact = info.fact;
-        fact.hidden = !info.fact;
-        if (info.fact) {
-          factTitle.textContent = info.fact.title;
-          factPlace.textContent = info.fact.place;
-          factList.replaceChildren(...info.fact.stats.flatMap((s) => [el('dt', undefined, s.label), el('dd', undefined, s.value)]));
-          factText.textContent = info.fact.text;
-          factSource.textContent = info.fact.source;
-        }
-      }
     },
   };
 }
 
 const CSS = `
-  :host { all: initial; }
+  :host { all: initial; --surface: #1f1e25; --surface-2: #2a2932; --ink: #ecebf2; --muted: #b3afc1; --line: #3a3843; --accent: #46c2b4; --ok: #6fd3a0; --warn: #f2c467; --danger: #ff9b8f; }
   * { box-sizing: border-box; }
-  .panel { --surface: #1f1e25; --surface-2: #2a2932; --ink: #ecebf2; --muted: #b3afc1; --line: #3a3843; --accent: #46c2b4; --ok: #6fd3a0; --warn: #f2c467; --danger: #ff9b8f;
-    position: fixed; top: 16px; left: 16px; z-index: 2147483646; width: 288px; max-height: calc(100vh - 32px); overflow: auto;
+  [hidden] { display: none !important; }
+  .panel {
+    position: fixed; top: 16px; left: 16px; z-index: 2147483646; width: 300px; max-height: calc(100vh - 32px); overflow: auto; outline: none;
     color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
     box-shadow: 0 8px 28px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.4); font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; text-align: left; }
+  .panel:focus-within { border-color: #4a6b67; }
   .panel.closed .body { display: none; }
+  .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
   button { font: inherit; color: inherit; }
   .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; cursor: grab; touch-action: none; user-select: none; border-radius: 12px; }
   .panel.dragging { box-shadow: 0 16px 40px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4); }
   .panel.dragging .head { cursor: grabbing; }
   .head:hover { background: var(--surface-2); }
   .head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .main:focus-visible, .small:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #8d889c; }
   .panel[data-state="live"] .dot { background: var(--ok); }
   .panel[data-state="busy"] .dot, .panel[data-state="warn"] .dot { background: var(--warn); }
   .panel[data-state="error"] .dot { background: var(--danger); }
   .title { font-weight: 600; font-size: 13.5px; }
+  .keys { display: none; padding: 1px 6px; border-radius: 999px; background: #1d3b38; color: #c9f1ec; font-size: 11px; font-weight: 600; }
+  .panel:focus-within .keys { display: inline-block; }
   .status-text { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
   .body { display: grid; gap: 10px; padding: 0 12px 12px; }
   .hint { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a3020; color: var(--warn); font-size: 12px; }
+  .hint.busy { background: var(--surface-2); color: var(--muted); }
   .main { padding: 9px 12px; border: 0; border-radius: 8px; background: var(--accent); color: #06201d; font-weight: 600; cursor: pointer; }
-  .main:active, .small:active { transform: scale(.97); }
-  .field { display: grid; grid-template-columns: 54px 1fr; align-items: center; gap: 8px; }
-  .field > span, .check span { color: var(--muted); font-size: 12px; }
-  input[type="text"], input:not([type]) { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; }
+  .main:disabled { opacity: .45; cursor: default; }
+  .main:active, .small:active, .chip:active, .seg:active { transform: scale(.97); }
+  .main:focus-visible, .small:focus-visible, input:focus-visible, .tab:focus-visible, .chip:focus-visible, .link:focus-visible, .thumb:focus-visible, .seg:focus-visible, .snap-show:focus-visible, .snap-del:focus-visible, .icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .field { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; }
+  .field > span { color: var(--muted); font-size: 12px; }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
-  .row { display: flex; gap: 6px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
   .small { padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; }
   .small:hover { border-color: var(--accent); }
-  .check { display: flex; align-items: center; gap: 8px; }
-  .fact { padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
-  .fact h2 { margin: 0; font-size: 16px; line-height: 1.25; }
-  .fact .place { margin: 2px 0 8px; color: var(--muted); font-size: 12px; }
-  .fact dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-  .fact dt { color: var(--muted); font-size: 12px; }
-  .fact dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .fact .text { margin: 0 0 8px; }
-  .fact .source { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
-  .foot { margin: 0; color: var(--muted); font-size: 11.5px; }
-  [hidden] { display: none !important; }
-  .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface-2); }
-  .tab { all: unset; box-sizing: border-box; text-align: center; padding: 6px 8px; border-radius: 7px; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
-  .tab:hover { color: var(--ink); }
-  .tab[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
-  .tab:focus-visible, .chip:focus-visible, .link:focus-visible, .thumb:focus-visible, .nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .pane { display: grid; gap: 10px; }
-  .deck, .ready { display: grid; gap: 10px; }
+  .small:disabled { opacity: .45; cursor: default; }
+  .small.wide { width: 100%; }
+  .small.on, .chip.on { border-color: var(--accent); background: #1d3b38; color: #c9f1ec; }
+  .deck, .ready, .view { display: grid; gap: 10px; }
   .drop { display: grid; gap: 8px; padding: 14px 12px; border: 1.5px dashed var(--line); border-radius: 10px; text-align: center; }
   .drop .row { justify-content: center; }
   .drop-title { margin: 0; font-weight: 600; }
   .drop-text { margin: 0; color: var(--muted); font-size: 12px; }
-  .hint.busy { background: var(--surface-2); color: var(--muted); }
-  .file-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .link { all: unset; cursor: pointer; color: var(--accent); font-size: 12px; border-radius: 4px; }
-  .link:hover { text-decoration: underline; }
+  .segs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface-2); }
+  .seg { all: unset; box-sizing: border-box; text-align: center; padding: 6px 6px; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+  .seg:hover { color: var(--ink); }
+  .seg[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
   .nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; }
   .nav-btn { min-width: 32px; font-size: 16px; line-height: 1; padding: 4px 8px; }
-  .nav-btn:disabled { opacity: .4; cursor: default; }
   .slide-name { text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thumb-box { display: flex; justify-content: center; padding: 6px; border-radius: 10px; background: var(--surface-2); }
   .thumb { display: block; border-radius: 4px; cursor: grab; touch-action: none; }
   .thumb:active { cursor: grabbing; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 12px; cursor: pointer; max-width: calc(50% - 3px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .stack { display: grid; gap: 2px; }
-  .stack > span { color: var(--muted); font-size: 12px; }
-  .file-row { font-size: 12px; color: var(--muted); }
-  .file-row .file-name { font-weight: 400; }
   .chip:hover { border-color: var(--accent); }
-  .chip.on, .small.on { border-color: var(--accent); background: #1d3b38; color: #c9f1ec; }
-  .chip:active { transform: scale(.97); }
+  .strip { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .snap { position: relative; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); }
+  .snap.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .snap-show { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 4px; cursor: pointer; border-radius: 8px; }
+  .snap-pic { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; border-radius: 4px; background: #fff; }
+  .snap-num { position: absolute; left: 8px; top: 8px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: rgba(32,33,36,.85); color: #fff; font-size: 11px; font-weight: 600; text-align: center; }
+  .snap-del { all: unset; position: absolute; right: 6px; top: 6px; width: 20px; height: 20px; border-radius: 50%; background: rgba(32,33,36,.85); color: #fff; text-align: center; line-height: 20px; cursor: pointer; font-size: 14px; }
+  .snap-del:hover { background: #b3261e; }
+  .file-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+  .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link { all: unset; cursor: pointer; color: var(--accent); font-size: 12px; border-radius: 4px; }
+  .link:hover { text-decoration: underline; }
   .note { margin: 0; color: var(--muted); font-size: 11.5px; }
+  .foot { margin: 0; color: var(--muted); font-size: 11.5px; }
   .preview-block { display: grid; gap: 4px; }
   .preview-label { all: unset; cursor: pointer; color: var(--muted); font-size: 12px; border-radius: 4px; }
   .preview-label::after { content: ' ▾'; }
   .preview-label[aria-expanded="false"]::after { content: ' ▸'; }
   .preview-label:hover { color: var(--ink); }
-  .preview-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .preview { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 8px; background: #111; touch-action: none; }
   .preview.over-card { cursor: grab; }
   .preview.dragging { cursor: grabbing; }
-  @media (prefers-reduced-motion: reduce) { .main, .small, .chip { transition: none; } .main:active, .small:active, .chip:active { transform: none; } }
+  .picker { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; background: rgba(10,10,14,.62); outline: none;
+    font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; color: #ecebf2; }
+  .picker-card { display: grid; gap: 10px; padding: 14px 16px 16px; border-radius: 14px; background: #1f1e25; border: 1px solid #3a3843; box-shadow: 0 20px 60px rgba(0,0,0,.6); max-width: 96vw; }
+  .picker-head { display: grid; grid-template-columns: 1fr auto minmax(120px, 360px) auto auto; align-items: center; gap: 8px; }
+  .picker-title { font-weight: 600; font-size: 14px; }
+  .icon { all: unset; width: 28px; height: 28px; border-radius: 8px; text-align: center; line-height: 28px; font-size: 18px; cursor: pointer; }
+  .icon:hover { background: #2a2932; }
+  .stage { position: relative; justify-self: center; cursor: crosshair; touch-action: none; user-select: none; border-radius: 6px; overflow: hidden; background: #fff; }
+  .stage-pic { display: block; }
+  .sel { position: absolute; border: 2px solid #46c2b4; box-shadow: 0 0 0 9999px rgba(10,10,14,.45); cursor: move; pointer-events: none; border-radius: 2px; }
+  .picker-foot { display: flex; align-items: center; gap: 8px; }
+  .picker-foot .note { flex: 1; }
+  .picker-foot .main { padding: 8px 14px; }
+  @media (prefers-reduced-motion: reduce) { .main, .small, .chip, .seg { transition: none; } .main:active, .small:active, .chip:active, .seg:active { transform: none; } }
 `;

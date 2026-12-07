@@ -1,17 +1,29 @@
-// The dashboard in your Meet video. A dropped .xlsx becomes slides (one per visible sheet, see ../sheet/read.ts). Each slide is
-// drawn once into a picture; while the dashboard is on, every camera frame gets the part of the current slide being shown,
-// on a white card beside you. The part shown is the "crop": the whole sheet, or a zoomed-in piece of it such as one chart.
+// The presentation in your Meet video. A dropped .pptx (one slide per visible slide, ../sheet/pptx.ts) or .xlsx (one per
+// visible sheet, ../sheet/read.ts) becomes slides. Each slide is drawn once into a picture; while it is showing, every camera
+// frame gets the part of the current slide being shown, on a white card beside you. The part shown is the "crop".
 //
-// Placement follows the globe's rule: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that
-// is sent is not mirrored, so there the card sits on the other side, and its writing reads the right way for everyone else.
-// The card's middle is kept in the gestures' units (picture heights, x mirrored), so the hands can hold it where they are
-// (deck-gestures.ts). Left, Centre and Right pin it to a side until a hand or the mouse moves it.
+// Two modes. Entire: the crop is the whole slide, or a zoomed-in piece of it (the zoom, the chart buttons, the box on the
+// thumbnail). Specific: the crop is a snapshot, a part of a slide the person boxed in the picker; snapshots are kept in a list
+// (and remembered for the file), so they can be prepared before the meeting and stepped through, or taken on the spot.
+//
+// Placement: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that is sent is not mirrored,
+// so there the card sits on the other side, and its writing reads the right way for everyone else. The card's middle is kept
+// in the gestures' units (picture heights, x mirrored), so the hands can hold it where they are (deck-gestures.ts). Left,
+// Centre and Right pin it to a side until a hand or the mouse moves it.
 
-import { readWorkbook, WorkbookError } from '../sheet/read.ts';
+import { BRAND } from '../brand.ts';
+import { OfficeError, readOfficeFile } from '../sheet/open.ts';
 import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
 import type { Rect, Slide } from '../sheet/types.ts';
 
 export type Place = 'left' | 'centre' | 'right';
+export type Mode = 'entire' | 'specific';
+
+/** A part of a slide, boxed in the picker: which slide, and the box in that slide's pixels. */
+export interface Snapshot {
+  slide: number;
+  rect: Rect;
+}
 
 export interface DeckSlideInfo {
   name: string;
@@ -26,6 +38,8 @@ export interface DeckSlideInfo {
 export interface DeckInfo {
   state: 'empty' | 'reading' | 'ready' | 'error';
   file: string;
+  /** What the open file is. */
+  kind: 'pptx' | 'xlsx' | '';
   error: string;
   slides: DeckSlideInfo[];
   skipped: { name: string; why: string }[];
@@ -46,15 +60,26 @@ export interface DeckInfo {
    */
   picture: ImageBitmap | null;
   pictureScale: number;
+  mode: Mode;
+  snapshots: Snapshot[];
+  /** The snapshot being shown in Specific mode, or -1. */
+  snapshot: number;
 }
 
 interface Rendered {
   levels: { bitmap: ImageBitmap; scale: number }[];
 }
 
-const MAX_FILE = 50 * 1024 * 1024;
+/** Decks are often large because of photos (and video, which is skipped). */
+const MAX_FILE = 200 * 1024 * 1024;
 const MAX_ZOOM = 8;
 const CACHE = 5;
+/** A snapshot smaller than this (slide pixels) is a slip of the mouse, not a box. */
+const MIN_SNAPSHOT = 12;
+
+function storageKey(file: string, bytes: number, slides: number): string {
+  return `${BRAND.id}:snapshots:${file}:${bytes}:${slides}`;
+}
 
 export class Deck {
   private slides: Slide[] = [];
@@ -64,7 +89,12 @@ export class Deck {
   private state: DeckInfo['state'] = 'empty';
   private error = '';
   private file = '';
+  private kind: DeckInfo['kind'] = '';
+  private bytes = 0;
   private index = 0;
+  private mode: Mode = 'entire';
+  private snapshots: Snapshot[] = [];
+  private snapshot = -1;
   private target: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private size = 0.8;
@@ -93,33 +123,43 @@ export class Deck {
   // ------------------------------------------------------------------ opening a file
 
   async open(bytes: Uint8Array, name: string): Promise<void> {
-    this.file = name;
-    if (bytes.byteLength > MAX_FILE) return this.fail(`${name} is larger than 50 MB. Save a copy with only the dashboard sheets and try that.`);
+    if (bytes.byteLength > MAX_FILE) return this.fail(`${name} is larger than 200 MB. Save a copy with only the slides you need and try that.`);
     const before = this.state;
+    const beforeFile = this.file;
+    this.file = name;
     this.state = 'reading';
     this.error = '';
     this.onChange();
     await new Promise((r) => setTimeout(r, 0)); // let the panel say "Reading" before the work starts
     let slides: Slide[];
     let skipped: { name: string; why: string }[];
+    let kind: DeckInfo['kind'];
     try {
-      const deck = readWorkbook(bytes);
-      slides = deck.slides;
-      skipped = deck.skipped;
+      const read = readOfficeFile(bytes);
+      slides = read.slides;
+      skipped = read.skipped;
+      kind = read.kind;
     } catch (error) {
+      this.file = before === 'ready' ? beforeFile : name;
       this.state = before === 'ready' ? 'ready' : 'error';
-      return this.fail(`${name}: ${error instanceof WorkbookError ? error.message : `the file could not be read (${(error as Error).message}).`}`);
+      return this.fail(`${name}: ${error instanceof OfficeError ? error.message : `the file could not be read (${(error as Error).message}).`}`);
     }
     if (!slides.length) {
+      this.file = before === 'ready' ? beforeFile : name;
       this.state = before === 'ready' ? 'ready' : 'error';
-      return this.fail(`${name}: ${skipped.length ? 'every sheet in this file is hidden, so there is nothing to show.' : 'this file has no sheets to show.'}`);
+      return this.fail(`${name}: ${skipped.length ? 'every slide in this file is hidden, so there is nothing to show.' : 'this file has nothing to show.'}`);
     }
     for (const r of this.rendered.values()) for (const l of r.levels) l.bitmap.close();
     this.rendered.clear();
     this.rendering.clear();
     this.slides = slides;
     this.skipped = skipped;
+    this.kind = kind;
+    this.bytes = bytes.byteLength;
     this.index = 0;
+    this.mode = 'entire';
+    this.snapshots = this.loadSnapshots();
+    this.snapshot = -1;
     this.home(true);
     this.state = 'ready';
     this.onChange();
@@ -166,7 +206,7 @@ export class Deck {
         this.evict();
         return r;
       } catch (error) {
-        console.warn('[Hand globe] A slide could not be drawn.', error);
+        console.warn(`[${BRAND.name}] A slide could not be drawn.`, error);
         return null;
       } finally {
         this.rendering.delete(i);
@@ -200,27 +240,36 @@ export class Deck {
     this.onChange();
   }
 
+  /** Shows a whole slide (Entire mode). */
   goTo(i: number): void {
     if (!this.slides.length) return;
     const n = this.slides.length;
+    this.mode = 'entire';
     this.index = ((i % n) + n) % n;
     this.home(true);
+    this.prefetch();
+    this.onChange();
+  }
+
+  private prefetch(): void {
     void this.ensure(this.index).then(() => {
       void this.ensure(this.index + 1);
       void this.ensure(this.index - 1);
     });
-    this.onChange();
   }
 
+  /** The next slide, or in Specific mode the next snapshot. */
   next(): void {
-    this.goTo(this.index + 1);
+    if (this.mode === 'specific') this.stepSnapshot(1);
+    else this.goTo(this.index + 1);
   }
 
   prev(): void {
-    this.goTo(this.index - 1);
+    if (this.mode === 'specific') this.stepSnapshot(-1);
+    else this.goTo(this.index - 1);
   }
 
-  /** The whole sheet. */
+  /** The whole slide. */
   home(snap = false): void {
     const s = this.slides[this.index];
     if (!s) return;
@@ -229,8 +278,125 @@ export class Deck {
     this.onChange();
   }
 
+  // ------------------------------------------------------------------ Entire and Specific, and the snapshots
+
+  setMode(mode: Mode): void {
+    if (!this.slides.length) return;
+    if (mode === 'entire') {
+      this.mode = 'entire';
+      this.home();
+      return;
+    }
+    this.mode = 'specific';
+    if (this.snapshots.length) this.showSnapshot(Math.max(0, Math.min(this.snapshots.length - 1, this.snapshot)));
+    else this.onChange();
+  }
+
+  /** Keeps a part of a slide; `present` shows it at once (and switches to Specific). Returns its place in the list. */
+  addSnapshot(slide: number, rect: Rect, present: boolean): number {
+    const s = this.slides[slide];
+    if (!s || rect.w < MIN_SNAPSHOT || rect.h < MIN_SNAPSHOT) return -1;
+    const r = {
+      x: Math.max(0, Math.min(s.width - MIN_SNAPSHOT, rect.x)),
+      y: Math.max(0, Math.min(s.height - MIN_SNAPSHOT, rect.y)),
+      w: 0,
+      h: 0,
+    };
+    r.w = Math.min(s.width - r.x, rect.w);
+    r.h = Math.min(s.height - r.y, rect.h);
+    this.snapshots.push({ slide, rect: r });
+    this.saveSnapshots();
+    const at = this.snapshots.length - 1;
+    if (present) {
+      // "present it then and there": shown in the video at once, even if the card was hidden
+      this.showSnapshot(at);
+      this.show();
+    } else {
+      this.onChange();
+    }
+    return at;
+  }
+
+  /** Shows a snapshot (Specific mode): its slide, cropped to its box. */
+  showSnapshot(i: number): void {
+    const sn = this.snapshots[i];
+    if (!sn) return;
+    const sameSlide = sn.slide === this.index;
+    this.mode = 'specific';
+    this.snapshot = i;
+    this.index = sn.slide;
+    this.target = { ...sn.rect };
+    if (!sameSlide) this.crop = { ...this.target };
+    this.prefetch();
+    this.onChange();
+  }
+
+  stepSnapshot(d: number): void {
+    const n = this.snapshots.length;
+    if (!n) return;
+    this.showSnapshot((((this.snapshot < 0 ? (d > 0 ? -1 : 0) : this.snapshot) + d) % n + n) % n);
+  }
+
+  removeSnapshot(i: number): void {
+    if (!this.snapshots[i]) return;
+    this.snapshots.splice(i, 1);
+    this.saveSnapshots();
+    if (this.snapshot === i) {
+      this.snapshot = -1;
+      if (this.mode === 'specific') {
+        if (this.snapshots.length) this.showSnapshot(Math.min(i, this.snapshots.length - 1));
+        else this.home();
+      }
+    } else if (this.snapshot > i) {
+      this.snapshot--;
+    }
+    this.onChange();
+  }
+
+  /** The full-size picture of a slide, for the snapshot picker (drawn if it is not yet). */
+  async fullPicture(i: number): Promise<{ bitmap: ImageBitmap; scale: number; width: number; height: number } | null> {
+    const r = await this.ensure(i);
+    const s = this.slides[i];
+    if (!r || !s) return null;
+    return { bitmap: r.levels[0].bitmap, scale: r.levels[0].scale, width: s.width, height: s.height };
+  }
+
+  /** A slide's smallest picture (about 700 pixels wide), for the snapshot list's thumbnails. */
+  async smallPicture(i: number): Promise<{ bitmap: ImageBitmap; scale: number } | null> {
+    const r = await this.ensure(i);
+    if (!r) return null;
+    const l = r.levels[r.levels.length - 1];
+    return { bitmap: l.bitmap, scale: l.scale };
+  }
+
+  private loadSnapshots(): Snapshot[] {
+    try {
+      const raw = localStorage.getItem(storageKey(this.file, this.bytes, this.slides.length));
+      const list = raw ? (JSON.parse(raw) as Snapshot[]) : [];
+      // keep only boxes that still fit a slide of this file
+      return list.filter((sn) => {
+        const s = this.slides[sn?.slide];
+        const r = sn?.rect;
+        return !!s && !!r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w >= MIN_SNAPSHOT && r.h >= MIN_SNAPSHOT && r.x + r.w <= s.width + 1 && r.y + r.h <= s.height + 1;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  private saveSnapshots(): void {
+    try {
+      const key = storageKey(this.file, this.bytes, this.slides.length);
+      if (this.snapshots.length) localStorage.setItem(key, JSON.stringify(this.snapshots));
+      else localStorage.removeItem(key);
+    } catch {
+      // storage blocked: the list lasts until the page reloads
+    }
+  }
+
   /** One chart on the slide, with a little room round it. */
   zoomToChart(n: number): void {
+    if (this.mode === 'specific') return;
     const s = this.slides[this.index];
     const charts = s ? chartsOf(s) : [];
     const c = charts[n];
@@ -243,7 +409,7 @@ export class Deck {
   /** How far in: 1 is the whole sheet's width; the crop keeps its shape and its middle. */
   zoomTo(z: number, around?: { x: number; y: number }): void {
     const s = this.slides[this.index];
-    if (!s) return;
+    if (!s || this.mode === 'specific') return; // in Specific mode the part shown is the snapshot
     z = Math.max(1, Math.min(MAX_ZOOM, z));
     const aspect = this.target.w / this.target.h;
     let w = s.width / z;
@@ -266,6 +432,7 @@ export class Deck {
 
   /** Moves the crop so its middle is at this point of the slide. */
   centreOn(x: number, y: number): void {
+    if (this.mode === 'specific') return;
     this.target = this.clamp({ ...this.target, x: x - this.target.w / 2, y: y - this.target.h / 2 });
     this.onChange();
   }
@@ -305,17 +472,6 @@ export class Deck {
   dragBy(dxShare: number, dyShare: number): void {
     const c = this.center ?? this.cardCenter(); // from where it is going, so quick drags add up rather than lag
     this.moveTo({ x: c.x - dxShare * this.aspect, y: c.y + dyShare });
-  }
-
-  /** Opens the card with its middle here and this tall, as the hands' opening gesture does. */
-  openAt(center: { x: number; y: number }, size: number): void {
-    if (this.state !== 'ready') return;
-    this.size = Math.max(0.3, Math.min(0.96, size));
-    this.shownSize = this.size;
-    this.center = { ...center };
-    this.shownCenter = { ...center };
-    this.place = null;
-    this.show();
   }
 
   /** Where the card's middle is now (gesture units), pinned or not: what the hands take hold of. */
@@ -358,6 +514,7 @@ export class Deck {
     return {
       state: this.state,
       file: this.file,
+      kind: this.kind,
       error: this.error,
       slides: this.slides.map((s) => ({ name: s.name, kind: s.kind, width: s.width, height: s.height, charts: chartsOf(s).map((c) => ({ label: c.label, rect: c.rect })), missing: s.missing, truncated: s.truncated })),
       skipped: this.skipped,
@@ -371,6 +528,9 @@ export class Deck {
       frame: this.frameSize ? { ...this.frameSize } : null,
       picture: r ? r.levels[r.levels.length - 1].bitmap : null,
       pictureScale: r ? r.levels[r.levels.length - 1].scale : 1,
+      mode: this.mode,
+      snapshots: this.snapshots.map((sn) => ({ slide: sn.slide, rect: { ...sn.rect } })),
+      snapshot: this.mode === 'specific' ? this.snapshot : -1,
     };
   }
 
@@ -474,7 +634,7 @@ export class Deck {
     ctx.drawImage(level.bitmap, crop.x * level.scale, crop.y * level.scale, crop.w * level.scale, crop.h * level.scale, x, y, W, H);
     ctx.restore();
 
-    // the sheet's name and where it is in the file, small, above the card
+    // the slide's name and where it is in the file, small, above the card
     const label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
     const fs = Math.max(11, Math.round(height * 0.024));
     ctx.font = `600 ${fs}px "Google Sans", Roboto, system-ui, sans-serif`;

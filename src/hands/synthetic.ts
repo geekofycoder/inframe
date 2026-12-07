@@ -6,11 +6,10 @@ import { add, lerp, mul, sub } from '../common/geometry.ts';
 import type { Vec2 } from '../common/geometry.ts';
 import type { RawHandLike } from '../common/hand-input.ts';
 
-/** 'size': middle, ring and little fingers curled, thumb and index apart by `gap` palm lengths (the Meet dashboard's resize). */
-export type Pose = 'open' | 'pinch' | 'pinch-curled' | 'two' | 'fist' | 'size';
+export type Pose = 'open' | 'pinch' | 'pinch-curled' | 'two' | 'fist';
 
 /** The hand's 21 points, in picture heights, with the wrist at the origin and the fingers pointing along `angle`. */
-function shape(pose: Pose, angle: number, palm: number, gap = 0.6): Vec2[] {
+function shape(pose: Pose, angle: number, palm: number): Vec2[] {
   const d: Vec2 = { x: Math.cos(angle), y: Math.sin(angle) };
   const q: Vec2 = { x: -d.y, y: d.x };
   const wrist: Vec2 = { x: 0, y: 0 };
@@ -25,7 +24,6 @@ function shape(pose: Pose, angle: number, palm: number, gap = 0.6): Vec2[] {
     if (pose === 'pinch') return finger !== 5;
     if (pose === 'pinch-curled') return false;
     if (pose === 'two') return finger === 5 || finger === 9;
-    if (pose === 'size') return finger === 5;
     return false;
   };
   for (const finger of [5, 9, 13, 17]) {
@@ -41,13 +39,6 @@ function shape(pose: Pose, angle: number, palm: number, gap = 0.6): Vec2[] {
   const thumbBase = add(wrist, mul(q, -0.22 * palm));
   let thumbTip: Vec2;
   if (pose === 'pinch' || pose === 'pinch-curled') thumbTip = add(pts[8], mul(q, -0.02 * palm));
-  else if (pose === 'size') {
-    // the index finger reaches forward, a little short of straight; the thumb tip sits `gap` palm lengths from its tip
-    pts[8] = add(mcp[5], mul(d, palm * 0.75));
-    pts[6] = lerp(mcp[5], pts[8], 0.35);
-    pts[7] = lerp(mcp[5], pts[8], 0.7);
-    thumbTip = add(pts[8], mul(q, -gap * palm));
-  }
   else if (pose === 'open') thumbTip = add(thumbBase, add(mul(d, palm * 0.55), mul(q, -0.55 * palm)));
   else thumbTip = add(mcp[13], mul(d, palm * 0.05));
   pts[4] = thumbTip;
@@ -73,11 +64,11 @@ export function poseHand(
   target: Vec2,
   label: 'Left' | 'Right',
   aspect: number,
-  opts: { angle?: number; palm?: number; score?: number; gap?: number } = {},
+  opts: { angle?: number; palm?: number; score?: number } = {},
 ): RawHandLike {
   const angle = opts.angle ?? -Math.PI / 2;
   const palm = opts.palm ?? 0.13;
-  const rel = shape(pose, angle, palm, opts.gap);
+  const rel = shape(pose, angle, palm);
   const anchor = pose === 'pinch' || pose === 'pinch-curled' ? lerp(rel[4], rel[8], 0.5) : rel[8];
   const shift = sub(target, anchor);
   const lm: number[] = [];

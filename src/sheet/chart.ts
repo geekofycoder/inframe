@@ -95,11 +95,17 @@ function cellRef(ref: string | undefined): [number, number] | null {
   return [Number(m[2]) - 1, col - 1];
 }
 
-export function readChart(root: XNode, theme: ThemeColors, lookup: CellLookup, date1904: boolean): ChartModel {
+/**
+ * `options.textSize` is the size of text the file does not size itself: 10 pt in Excel, 18 pt in PowerPoint (a PowerPoint
+ * chart with no text settings takes the presentation's default size).
+ */
+export function readChart(root: XNode, theme: ThemeColors, lookup: CellLookup, date1904: boolean, options: { textSize?: number } = {}): ChartModel {
   const chart = child(root, 'chart');
   const plotArea = child(chart, 'plotArea');
   const base = textProps(child(root, 'txPr'), theme);
-  const textSize = base.size ?? 10;
+  const textSize = base.size ?? options.textSize ?? 10;
+  const smallSize = base.size ?? options.textSize ?? 9;
+  const titleSize = options.textSize && !base.size ? options.textSize * 1.2 : 14;
   const textColor = base.color ?? '#595959';
   const area = shapeProps(child(root, 'spPr'), theme);
 
@@ -128,7 +134,7 @@ export function readChart(root: XNode, theme: ThemeColors, lookup: CellLookup, d
       gridColor: gridProps.line ?? '#D9D9D9',
       lineColor: lineProps.lineNone ? undefined : (lineProps.line ?? (ax.local === 'valAx' ? undefined : '#BFBFBF')),
       labelColor: tp.color ?? textColor,
-      labelSize: tp.size ?? (base.size ? base.size : 9),
+      labelSize: tp.size ?? smallSize,
       crossAx: val(ax, 'crossAx'),
       crossBetween: val(ax, 'crossBetween') === 'midCat' ? 'midCat' : val(ax, 'crossBetween') === 'between' ? 'between' : undefined,
     });
@@ -269,9 +275,9 @@ export function readChart(root: XNode, theme: ThemeColors, lookup: CellLookup, d
     if (!text) text = cachePoints(descendants(tx, 'strCache')[0])[0] ?? '';
     if (!text) text = allSeries.length === 1 ? allSeries[0].name : 'Chart Title';
     const tp = textProps(child(tx, 'rich') ?? child(t, 'txPr'), theme);
-    title = { text, size: tp.size ?? 14, bold: tp.bold ?? false, color: tp.color ?? textColor };
+    title = { text, size: tp.size ?? (base.size ? base.size * 1.4 : titleSize), bold: tp.bold ?? false, color: tp.color ?? textColor };
   } else if (!deleted && allSeries.length === 1 && plots[0] && (plots[0].type === 'pie' || plots[0].type === 'doughnut')) {
-    title = { text: allSeries[0].name, size: 14, bold: false, color: textColor };
+    title = { text: allSeries[0].name, size: base.size ? base.size * 1.4 : titleSize, bold: false, color: textColor };
   }
 
   // legend
@@ -279,7 +285,7 @@ export function readChart(root: XNode, theme: ThemeColors, lookup: CellLookup, d
   const lg = child(chart, 'legend');
   if (lg) {
     const tp = textProps(child(lg, 'txPr'), theme);
-    legend = { pos: (val(lg, 'legendPos') as NonNullable<ChartModel['legend']>['pos']) ?? 'r', size: tp.size ?? (base.size ? base.size : 9), color: tp.color ?? textColor };
+    legend = { pos: (val(lg, 'legendPos') as NonNullable<ChartModel['legend']>['pos']) ?? 'r', size: tp.size ?? smallSize, color: tp.color ?? textColor };
   }
 
   return {
