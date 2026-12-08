@@ -27,6 +27,8 @@ export class HandModel {
   delegate = '';
   private landmarker: any = null;
   private lastTimestamp = 0;
+  /** Set by close(): a load still under way lets its model go when it finishes. */
+  private closed = false;
 
   get ready(): boolean {
     return this.state === 'ready';
@@ -34,7 +36,7 @@ export class HandModel {
 
   /** `vendorUrl` is the address of the site's vendor/ folder, ending in "/", and `modelUrl` the hand model. */
   async load(vendorUrl: string, modelUrl: string, importModule: (url: string) => Promise<any> = importViaBlob): Promise<void> {
-    if (this.state === 'loading' || this.state === 'ready') return;
+    if (this.closed || this.state === 'loading' || this.state === 'ready') return;
     this.state = 'loading';
     try {
       const factory = (await importModule(vendorUrl + 'mediapipe-module/vision_wasm_module_internal.js')).default;
@@ -52,17 +54,23 @@ export class HandModel {
             minTrackingConfidence: 0.6,
           });
           this.delegate = delegate;
+          if (this.closed) {
+            this.landmarker.close(); // the tool was closed while the model loaded
+            this.landmarker = null;
+            this.state = 'idle';
+            return;
+          }
           break;
         } catch (error) {
           if (delegate === 'CPU') throw error;
-          console.warn('[Hand globe] The GPU hand model did not start; trying the CPU.', error);
+          console.warn('[InFrame] The GPU hand model did not start; trying the CPU.', error);
         }
       }
       this.state = 'ready';
     } catch (error) {
       this.state = 'error';
       this.error = String((error as Error)?.message ?? error);
-      console.error('[Hand globe] The hand model did not load.', error);
+      console.error('[InFrame] The hand model did not load.', error);
     }
   }
 
@@ -85,6 +93,7 @@ export class HandModel {
   }
 
   close(): void {
+    this.closed = true;
     try {
       this.landmarker?.close();
     } catch {

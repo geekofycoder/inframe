@@ -98,12 +98,16 @@ try {
   await pageCtx.close();
 
   // ======================================================== Meet
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, permissions: ['camera'] });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, permissions: ['camera', 'clipboard-read', 'clipboard-write'] });
   const p = await ctx.newPage();
   const problems = [];
+  const glNotes = []; // WebGL warnings: closing and reopening must not pile up graphics contexts (past 16, Chrome drops the oldest, maybe Meet's)
+  let glStarts = 0; // MediaPipe logs the GL version once per model it starts
   p.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   p.on('console', (m) => {
     const t = m.text();
+    if (/Too many active WebGL|context lost|CONTEXT_LOST/i.test(t)) glNotes.push(t.slice(0, 160));
+    if (/gl_context\.cc.*GL version/.test(t)) glStarts++;
     if (/TrustedScript|TrustedHTML|requires 'Trusted|Refused to|Content Security Policy/.test(t) || t.includes(`[${BRAND.name}]`)) problems.push(`${m.type()}: ${t}`);
   });
   await p.goto(MEET);
@@ -397,10 +401,10 @@ try {
   await slider(1, 0.8);
 
   // ---- an Excel workbook still works, and a wrong file is refused
-  await p.locator(`#${PANEL} input[type="file"]`).setInputFiles({ name: 'notes.pptx', mimeType: 'application/octet-stream', buffer: Buffer.from('this is not a presentation') });
+  await p.locator(`#${PANEL} input[type="file"][accept^=".pptx"]`).setInputFiles({ name: 'notes.pptx', mimeType: 'application/octet-stream', buffer: Buffer.from('this is not a presentation') });
   check('files: a file that is not a .pptx or .xlsx is refused with a plain reason, and the slides already open stay', await waitFor(p, (k) => /notes\.pptx: This is not a \.pptx or \.xlsx file/.test(window[k]?.().deck.error ?? ''), DEBUG) && (await dbg()).state === 'ready' && (await dbg()).visible);
   await clickText('Change file');
-  await p.locator(`#${PANEL} input[type="file"]`).setInputFiles(fileURLToPath(new URL('../public/sample-dashboard.xlsx', import.meta.url)));
+  await p.locator(`#${PANEL} input[type="file"][accept^=".pptx"]`).setInputFiles(fileURLToPath(new URL('../public/sample-dashboard.xlsx', import.meta.url)));
   check('files: an Excel workbook opens too (one slide per visible sheet)', await waitFor(p, (k) => window[k]?.().deck.kind === 'xlsx' && window[k]().deck.state === 'ready' && window[k]().deck.slides.length === 4, DEBUG), JSON.stringify((await dbg()).slides));
   const deckB64 = readFileSync(fileURLToPath(new URL('../public/sample-deck.pptx', import.meta.url))).toString('base64');
   await sr((r, b) => {
@@ -410,6 +414,129 @@ try {
     r.querySelector('.panel').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   }, deckB64);
   check('files: a .pptx dropped on the panel opens', await waitFor(p, (k) => window[k]?.().deck.file === 'Dropped deck.pptx' && window[k]().deck.state === 'ready', DEBUG));
+
+  // ---- pasted text: the Text tab; typing only types; shown only on Show; font and size; a real keyboard paste
+  const tabNow = () => sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent ?? '');
+  const ink = { ink: [32, 33, 36] };
+  await p.evaluate(() => { window.meetKeys = 0; document.addEventListener('keydown', () => { window.meetKeys++; }); });
+  const slidesBefore = await dbg();
+  await clickText('Text');
+  check('text: the Text tab has a box, a font list and a size; "Show in my video" is off while the box is empty', (await tabNow()) === 'Text' && (await sr((r) => !!r.querySelector('.text-box') && r.querySelectorAll('.select option').length >= 3 && [...r.querySelectorAll('button')].find((b) => b.textContent === 'Show in my video' && b.offsetParent !== null)?.disabled === true)));
+  await sr((r) => r.querySelector('.text-box').focus());
+  const typed = 'Speed please: press E, S and P';
+  await p.keyboard.type(typed);
+  await p.waitForTimeout(500);
+  d = await dbg();
+  check('text: typing in the box only types: the slide, the mode and the video stay as they were, and Meet\'s page hears no keys', d.index === slidesBefore.index && d.mode === slidesBefore.mode && d.visible && d.shown === 'slides' && (await p.evaluate(() => window.meetKeys)) === 0 && (await sr((r) => r.querySelector('.text-box').value)) === typed, `meet heard ${await p.evaluate(() => window.meetKeys)} keys; ${JSON.stringify({ index: d.index, mode: d.mode, shown: d.shown })}`);
+  check('text: the words are drawn (a preview in the panel) but not put in the video until Show', (await debug()).text.ready && (await dbg()).shown === 'slides' && (await sr((r) => !r.querySelector('.text-preview').hidden)));
+  await clickText('Show in my video');
+  check('text: "Show in my video" puts the text in the video, in place of the slide', await waitFor(p, (k) => window[k]?.().deck.shown === 'text' && window[k]().deck.visible, DEBUG));
+  await p.waitForTimeout(900);
+  let tcard = (await dbg()).card;
+  const t1 = await region(tcard, ink);
+  check('text: on a white card with dark writing, its height set by the text size (one line at 40 on a 720 video: 88 px)', t1.light > 0.6 && t1.ink.n > 100 && Math.abs(tcard.h - 88) < 5, `${(t1.light * 100).toFixed(0)}% light, ${t1.ink.n} ink, ${tcard.w.toFixed(0)}x${tcard.h.toFixed(0)}`);
+  await shot('text-shown');
+  await slider(0, 80);
+  await p.waitForTimeout(900);
+  const tcard2 = (await dbg()).card;
+  check('text: a bigger size makes the writing bigger in the video (and it wraps at about 60% of the width)', tcard2.h > tcard.h * 1.9 && tcard2.w <= 0.66 * 1280, `${tcard.h.toFixed(0)} -> ${tcard2.h.toFixed(0)} tall, ${tcard2.w.toFixed(0)} wide`);
+  const fonts = await sr((r) => [...r.querySelectorAll('.select option')].map((o) => o.value));
+  const mono = fonts.includes('Courier New') ? 'Courier New' : fonts[fonts.length - 1];
+  await sr((r, f) => { const s = r.querySelector('.select'); s.value = f; s.dispatchEvent(new Event('change', { bubbles: true })); }, mono);
+  await p.waitForTimeout(900);
+  const tcard3 = (await dbg()).card;
+  check(`text: another font (${mono}) changes the writing in the video`, (await debug()).text.font === mono && (Math.abs(tcard3.w - tcard2.w) > 10 || Math.abs(tcard3.h - tcard2.h) > 10), `${tcard2.w.toFixed(0)}x${tcard2.h.toFixed(0)} -> ${tcard3.w.toFixed(0)}x${tcard3.h.toFixed(0)}`);
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('ArrowDown');
+  check('text: with the panel focused (not the box), ↓ makes the text smaller', (await debug()).text.size === 74, String((await debug()).text.size));
+  // a real paste from the clipboard (the keyboard shortcut), on the panel: the words replace the box's, not yet shown
+  const pasted = 'Pasted from the clipboard: Q3 revenue up 12%';
+  await p.evaluate((t) => navigator.clipboard.writeText(t), pasted);
+  await clickText('Slides');
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('ControlOrMeta+V');
+  check('paste: a real keyboard paste of words on the panel opens the Text tab with them', await waitFor(p, ([id, t]) => document.getElementById(id)?.shadowRoot?.querySelector('.text-box')?.value === t, [PANEL, pasted], 3000) && (await tabNow()) === 'Text' && (await debug()).text.chars === pasted.length);
+  await p.waitForTimeout(600);
+  const afterPaste = await region({ x: 0, y: 0, w: 2000, h: 2000 }, ink);
+  check('paste: pasted while text was in the video, the card leaves the video: the new words wait for Show', (await dbg()).visible === false && afterPaste.ink.n < 50, `visible ${(await dbg()).visible}, shown ${(await dbg()).shown}, ink ${afterPaste.ink.n}`);
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.visible, DEBUG);
+  // long text: made smaller to fit, never taller than the video
+  await sr((r, t) => { const b = r.querySelector('.text-box'); b.value = t; b.dispatchEvent(new Event('input', { bubbles: true })); }, Array.from({ length: 60 }, (_, i) => `Line ${i + 1}: the quick brown fox jumps over the lazy dog.`).join('\n'));
+  await p.waitForTimeout(1200);
+  tcard = (await dbg()).card;
+  check('text: a long text is made smaller to fit the video, and the panel says so', ['shrunk', 'cut'].includes((await debug()).text.fit) && tcard.h <= 0.92 * 720 && /smaller to fit|only the start/.test(await panelText()), `${(await debug()).text.fit}, ${tcard.h.toFixed(0)} tall`);
+
+  // ---- pasted pictures: the Picture tab; shown only on Show; zoom; moved by the hand; dropped files; refused kinds
+  const makePng = () => p.evaluate(async () => {
+    const c = new OffscreenCanvas(800, 450);
+    const x = c.getContext('2d');
+    x.fillStyle = '#e53935';
+    x.fillRect(0, 0, 400, 450);
+    x.fillStyle = '#1e40af';
+    x.fillRect(400, 0, 400, 450);
+    const b = await c.convertToBlob({ type: 'image/png' });
+    return Array.from(new Uint8Array(await b.arrayBuffer()));
+  });
+  const png = await makePng();
+  await p.evaluate(async (bytes) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(bytes)], { type: 'image/png' }) })]), png);
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('ControlOrMeta+V');
+  check('paste: a real keyboard paste of a picture (no words on the clipboard) opens the Picture tab with it, not yet shown', await waitFor(p, (k) => window[k]?.().pic.state === 'ready', DEBUG, 5000) && (await tabNow()) === 'Picture' && (await debug()).pic.name === 'Pasted picture' && (await debug()).pic.width === 800 && (await dbg()).shown === 'text');
+  await clickText('Show in my video');
+  check('picture: "Show in my video" puts the picture in the video, in place of the text', await waitFor(p, (k) => window[k]?.().deck.shown === 'picture' && window[k]().deck.visible, DEBUG));
+  await clickText('Centre');
+  await slider(1, 0.5);
+  await p.waitForTimeout(900);
+  let pcard = (await dbg()).card;
+  const colours = { red: [229, 57, 53], blue: [30, 64, 175] };
+  const pr = await region(pcard, colours);
+  check('picture: it is in the video the right way round (the red half on the left), with no slide label', pr.red.n > 1000 && pr.blue.n > 1000 && pr.red.x < pr.blue.x && Math.abs(pcard.w / pcard.h - 16 / 9) < 0.03, JSON.stringify({ red: pr.red, blue: pr.blue }));
+  await shot('picture-shown');
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('+');
+  await p.keyboard.press('+');
+  check('picture: + zooms into it (the box on its thumbnail), 0 shows it whole', Math.abs((await debug()).pic.zoom - 1.5625) < 0.01 && (await (async () => { await p.keyboard.press('0'); return (await debug()).pic.zoom === 1; })()));
+  const pBefore = mid((await dbg()).card);
+  await play([K(0, 'two', TX, 0.55), K(0.6, 'two', TX, 0.55), K(1.6, 'two', TX + 0.3, 0.45), K(2.2, 'two', TX + 0.3, 0.45)], [], 2.4);
+  await play([K(0, 'open', TX + 0.3, 0.45), K(0.5, 'open', TX + 0.3, 0.45)], [], 0.6);
+  await p.waitForTimeout(500);
+  const pAfter = mid((await dbg()).card);
+  check('picture: two fingers move the picture card as they move a slide', Math.abs(pAfter.x - pBefore.x + 0.3 * frameH) < 12 && Math.abs(pAfter.y - pBefore.y + 0.1 * frameH) < 12, `moved ${Math.round(pAfter.x - pBefore.x)}, ${Math.round(pAfter.y - pBefore.y)}`);
+  await p.evaluate(async (bytes) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(bytes)], { type: 'image/png' }) })]), png);
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('ControlOrMeta+V');
+  const hidPic = await waitFor(p, (k) => window[k]?.().deck.visible === false && window[k]().pic.state === 'ready', DEBUG, 5000);
+  await p.waitForTimeout(600);
+  const afterPic = await region({ x: 0, y: 0, w: 2000, h: 2000 }, colours);
+  check('paste: a picture pasted while a picture is in the video takes the card out: the new one waits for Show', hidPic && afterPic.red.n < 100, `visible ${(await dbg()).visible}, shown ${(await dbg()).shown}, pic ${(await debug()).pic.state}, red ${afterPic.red.n}`);
+  const dropFile = (name, type, bytes) => sr((r, a) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(a.bytes)], a.name, { type: a.type }));
+    r.querySelector('.panel').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, { name, type, bytes });
+  await clickText('Slides');
+  await dropFile('chart.png', 'image/png', png);
+  check('picture: a picture dropped on the panel opens in the Picture tab (a .pptx would open in Slides)', await waitFor(p, (k) => window[k]?.().pic.name === 'chart.png' && window[k]().pic.state === 'ready', DEBUG) && (await tabNow()) === 'Picture');
+  await dropFile('drawing.svg', 'image/svg+xml', Array.from(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')));
+  check('picture: an SVG is refused with a plain reason, and the picture already open stays', await waitFor(p, (k) => /drawing\.svg: .*SVG/.test(window[k]?.().pic.error ?? ''), DEBUG) && (await debug()).pic.state === 'ready' && (await debug()).pic.name === 'chart.png', (await debug()).pic.error);
+  // words and a picture together (as Office copies are): the words win
+  await p.evaluate(async (bytes) => navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob(['Words and a picture'], { type: 'text/plain' }), 'image/png': new Blob([new Uint8Array(bytes)], { type: 'image/png' }) })]), png);
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('ControlOrMeta+V');
+  check('paste: a clipboard with words and a picture (as from PowerPoint or Word) goes to Text, as words', await waitFor(p, (k) => window[k]?.().text.chars === 19, DEBUG, 3000) && (await tabNow()) === 'Text' && (await debug()).pic.name === 'chart.png', JSON.stringify((await debug()).text));
+  // a paste outside the panel (Meet's chat, say) is not taken
+  const charsBefore = (await debug()).text.chars;
+  await p.evaluate(() => { const t = document.createElement('textarea'); t.id = 'chat'; document.body.append(t); t.focus(); });
+  await p.evaluate((t) => navigator.clipboard.writeText(t), 'a message for the chat');
+  await p.keyboard.press('ControlOrMeta+V');
+  await p.waitForTimeout(300);
+  check('paste: a paste into a text box outside the panel goes there, and the panel takes nothing', (await p.evaluate(() => document.getElementById('chat').value)) === 'a message for the chat' && (await debug()).text.chars === charsBefore && (await debug()).pic.name === 'chart.png');
+  await p.evaluate(() => document.getElementById('chat').remove());
+  // back to the slides
+  await clickText('Slides');
+  await clickText('Show in my video');
+  check('tabs: back on Slides, "Show in my video" puts the slide back in the video', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides');
 
   // ---- cost, and putting it away
   await p.waitForTimeout(1500);
@@ -429,6 +556,53 @@ try {
   await clickText('Sample deck');
   await waitFor(p, (k) => window[k]?.().deck.state === 'ready', DEBUG);
   check('snapshot: opening the same file again brings back its snapshots', (await dbg()).snapshots.length === 1 && (await dbg()).snapshots[0].slide === 2, JSON.stringify((await dbg()).snapshots));
+
+  // ---- closing with ×: the slide leaves the video, the file and the panel go, the video keeps running; the bookmark starts afresh
+  await p.evaluate(() => window.cam());
+  await waitFor(p, (k) => window[k]?.().camera && window[k]().model === 'ready', DEBUG, 90000);
+  await clickText('Show in my video');
+  check('close: (a slide is in the video before closing)', await waitFor(p, (k) => window[k]?.().deck?.visible && !!window[k]().deck.card, DEBUG));
+  await p.waitForTimeout(600);
+  const hd2 = await headAt();
+  await p.mouse.click(hd2.x, hd2.y); // folded, to see that the fresh panel is not
+  check('close: the title bar has a × to close it, named for screen readers', await sr((r) => r.querySelector('.close')?.getAttribute('aria-label') === 'Close InFrame' && r.querySelector('.close').offsetParent !== null));
+  await shot('close-button');
+  await sr((r) => r.querySelector('.close').click());
+  check('close: × takes the panel off the page and closes the tool', await waitFor(p, ([id, k]) => !document.getElementById(id) && window[k]?.().open === false, [PANEL, DEBUG]));
+  await p.waitForTimeout(500);
+  const framesAtClose = (await debug()).frames;
+  const closedVideo = await region({ x: 0, y: 0, w: 2000, h: 2000 });
+  const stored = await p.evaluate(() => Object.keys(localStorage).map((k) => `${k}=${localStorage.getItem(k)}`).join('\n'));
+  check('close: nothing pasted was ever saved in the browser (only snapshot boxes and the panel\'s spot)', !/Speed please|Pasted from the clipboard|quick brown fox|chart\.png|Pasted picture/.test(stored), stored.slice(0, 200));
+  check('close: the slide leaves the video at once, and the camera keeps running, untouched', closedVideo.light < 0.2 && (await waitFor(p, ([k, n]) => window[k]().frames > n + 10, [DEBUG, framesAtClose])), `${(closedVideo.light * 100).toFixed(1)}% light`);
+  await p.evaluate(code);
+  check('close: the bookmark then opens it afresh: one panel, open, no file, the drop zone', await waitFor(p, ([id, k]) => !!document.getElementById(id) && window[k]?.().open === true && window[k]().deck.state === 'empty' && window[k]().deck.file === '', [PANEL, DEBUG]) && (await p.locator(`#${PANEL}`).count()) === 1 && !(await box()).closed && /Drop a PowerPoint or Excel file here/.test(await panelText()));
+  check('close: after reopening, the hand model loads again and nothing is in the video', await waitFor(p, (k) => window[k]?.().model === 'ready', DEBUG, 90000) && (await region({ x: 0, y: 0, w: 2000, h: 2000 })).light < 0.2);
+  await clickText('Sample deck');
+  await waitFor(p, (k) => window[k]?.().deck.state === 'ready', DEBUG);
+  await clickText('Show in my video');
+  check('close: after reopening, a file opens and shows in the video again, and its saved snapshots are still there', await waitFor(p, (k) => window[k]?.().deck.visible && !!window[k]().deck.card, DEBUG) && (await dbg()).snapshots.length === 1);
+  await p.waitForTimeout(800);
+  check('close: (the reopened slide is really in the video)', (await region((await dbg()).card)).light > 0.3);
+  await sr((r) => r.querySelector('.close').click());
+  await waitFor(p, (id) => !document.getElementById(id), PANEL);
+  await p.evaluate(code);
+  check('close: closing and opening again works more than once', await waitFor(p, ([id, k]) => !!document.getElementById(id) && window[k]?.().open === true && window[k]().deck.state === 'empty', [PANEL, DEBUG]));
+  // closed and reopened more times than Chrome allows live WebGL contexts (16): the hand model starts every time, and closing
+  // lets its context go (if it did not, Chrome would warn and drop the oldest)
+  const delegates = [];
+  let reopened = 0;
+  const glBefore = glStarts;
+  for (let i = 0; i < 18; i++) {
+    if (!(await waitFor(p, (k) => window[k]?.().model === 'ready', DEBUG, 60000))) break;
+    delegates.push((await debug()).delegate);
+    await sr((r) => r.querySelector('.close').click());
+    await waitFor(p, (id) => !document.getElementById(id), PANEL);
+    await p.evaluate(code);
+    if (await waitFor(p, ([id, k]) => !!document.getElementById(id) && window[k]?.().open === true, [PANEL, DEBUG])) reopened++;
+  }
+  const lastReady = await waitFor(p, (k) => window[k]?.().model === 'ready', DEBUG, 60000);
+  check('close: closed and reopened 18 more times (past the 16 live WebGL contexts Chrome allows), the hand model starts every time, and no context is dropped', reopened === 18 && lastReady && delegates.length === 18 && glNotes.length === 0, `delegates ${[...new Set(delegates)].join(',')}; GL starts ${glStarts - glBefore}; ${glNotes.slice(0, 3).join(' | ')}`);
 
   check('meet: no security-policy or Trusted Types complaints, and no errors, from start to finish', problems.length === 0, problems.slice(0, 4).join(' | '));
 } finally {

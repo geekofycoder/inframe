@@ -6,6 +6,10 @@
 // thumbnail). Specific: the crop is a snapshot, a part of a slide the person boxed in the picker; snapshots are kept in a list
 // (and remembered for the file), so they can be prepared before the meeting and stepped through, or taken on the spot.
 //
+// Pasted text and pictures (clip.ts) use the same card: one thing is in the video at a time, the one last shown ("source"),
+// and the card keeps its place, size and the hand's grip when that changes. They have no name label above the card. Text sets
+// the card's height from its size; slides and pictures share the Size setting. A picture can be zoomed like a slide.
+//
 // Placement: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that is sent is not mirrored,
 // so there the card sits on the other side, and its writing reads the right way for everyone else. The card's middle is kept
 // in the gestures' units (picture heights, x mirrored), so the hands can hold it where they are (deck-gestures.ts). Left,
@@ -15,9 +19,40 @@ import { BRAND } from '../brand.ts';
 import { OfficeError, readOfficeFile } from '../sheet/open.ts';
 import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
 import type { Rect, Slide } from '../sheet/types.ts';
+import { decodePicture, PictureError, renderText, TEXT_SIZE } from './clip.ts';
+import type { Level, TextPicture } from './clip.ts';
 
 export type Place = 'left' | 'centre' | 'right';
 export type Mode = 'entire' | 'specific';
+/** What the card shows: the open file's slides, the pasted text, or the pasted picture. */
+export type Source = 'slides' | 'text' | 'picture';
+
+export interface TextInfo {
+  text: string;
+  font: string;
+  /** The size asked for (pixels on a 720 video), and the one used (smaller when it had to shrink to fit). */
+  size: number;
+  sizeUsed: number;
+  fit: TextPicture['fit'];
+  /** Whether there is text to show. */
+  ready: boolean;
+  /** The text card as drawn, for the panel's preview. */
+  picture: ImageBitmap | null;
+}
+
+export interface PictureInfo {
+  state: 'empty' | 'reading' | 'ready' | 'error';
+  error: string;
+  name: string;
+  width: number;
+  height: number;
+  /** The part of the picture shown, in its pixels. */
+  crop: Rect | null;
+  zoom: number;
+  /** Its smallest size, for the panel's thumbnail. */
+  picture: ImageBitmap | null;
+  pictureScale: number;
+}
 
 /** A part of a slide, boxed in the picker: which slide, and the box in that slide's pixels. */
 export interface Snapshot {
@@ -64,10 +99,23 @@ export interface DeckInfo {
   snapshots: Snapshot[];
   /** The snapshot being shown in Specific mode, or -1. */
   snapshot: number;
+  /** What the card shows (when visible), or last showed. */
+  shown: Source;
+  text: TextInfo;
+  pic: PictureInfo;
 }
 
 interface Rendered {
-  levels: { bitmap: ImageBitmap; scale: number }[];
+  levels: Level[];
+}
+
+interface Picture {
+  levels: Level[];
+  width: number;
+  height: number;
+  name: string;
+  target: Rect;
+  crop: Rect;
 }
 
 /** Decks are often large because of photos (and video, which is skipped). */
@@ -108,12 +156,26 @@ export class Deck {
   private aspect = 16 / 9;
   private frameSize: { w: number; h: number } | null = null;
   visible = false;
+  private source: Source = 'slides';
+  private textValue = '';
+  private textFont = 'Arial';
+  private textSize = TEXT_SIZE.initial;
+  private textPic: TextPicture | null = null;
+  /** The video shape the text was laid out for (its lines wrap at a share of the video's width). */
+  private textAspect = 16 / 9;
+  private pic: Picture | null = null;
+  private picState: PictureInfo['state'] = 'empty';
+  private picError = '';
+  private picName = '';
+  private picGen = 0;
   private alpha = 0;
   private last = 0;
   private reduce: boolean;
   private onChange: () => void;
   /** Where the card was last drawn in the video frame, in frame pixels (for the checks). */
   lastCard: Rect | null = null;
+  /** Set by dispose(): this deck is finished with, and nothing more is read or drawn. */
+  private disposed = false;
 
   constructor(onChange: () => void, reduceMotion: boolean) {
     this.onChange = onChange;
@@ -123,6 +185,7 @@ export class Deck {
   // ------------------------------------------------------------------ opening a file
 
   async open(bytes: Uint8Array, name: string): Promise<void> {
+    if (this.disposed) return;
     if (bytes.byteLength > MAX_FILE) return this.fail(`${name} is larger than 200 MB. Save a copy with only the slides you need and try that.`);
     const before = this.state;
     const beforeFile = this.file;
@@ -131,6 +194,7 @@ export class Deck {
     this.error = '';
     this.onChange();
     await new Promise((r) => setTimeout(r, 0)); // let the panel say "Reading" before the work starts
+    if (this.disposed) return; // closed while it was starting
     let slides: Slide[];
     let skipped: { name: string; why: string }[];
     let kind: DeckInfo['kind'];
@@ -217,6 +281,35 @@ export class Deck {
     return job;
   }
 
+  /**
+   * Closing the tool: the card leaves the video, and the file and every picture drawn from it are let go. A slide still being
+   * drawn finds its file gone and lets its pictures go too (see ensure). Saved snapshot boxes stay in the browser's storage.
+   */
+  dispose(): void {
+    this.disposed = true;
+    this.visible = false;
+    this.alpha = 0;
+    for (const r of this.rendered.values()) for (const l of r.levels) l.bitmap.close();
+    this.rendered.clear();
+    this.rendering.clear();
+    this.slides = [];
+    this.skipped = [];
+    this.snapshots = [];
+    this.snapshot = -1;
+    this.file = '';
+    this.bytes = 0;
+    this.state = 'empty';
+    this.lastCard = null;
+    this.textPic?.level.bitmap.close();
+    this.textPic = null;
+    this.textValue = '';
+    for (const l of this.pic?.levels ?? []) l.bitmap.close();
+    this.pic = null;
+    this.picGen++;
+    this.picState = 'empty';
+    this.onChange = () => {};
+  }
+
   /** Keeps only the slides near the current one in memory. */
   private evict(): void {
     if (this.rendered.size <= CACHE) return;
@@ -229,10 +322,115 @@ export class Deck {
 
   // ------------------------------------------------------------------ what the panel and the hands do
 
+  /** Shows the slides in the video. */
   show(): void {
-    if (this.state !== 'ready') return;
+    this.showSource('slides');
+  }
+
+  /** Puts this in the video, in place of whatever was there (the card keeps its place). Nothing happens if it is empty. */
+  showSource(source: Source): void {
+    if (!this.hasContent(source)) return;
+    this.source = source;
     this.visible = true;
     this.onChange();
+  }
+
+  /** Takes the card out of the video if it shows this (a paste into a tab that is in the video waits for Show). */
+  hideIf(source: Source): void {
+    if (this.visible && this.source === source) this.hide();
+  }
+
+  /** Shows this, or hides the card if this is what it shows. */
+  toggle(source: Source): void {
+    if (this.visible && this.source === source) this.hide();
+    else this.showSource(source);
+  }
+
+  private hasContent(source: Source): boolean {
+    if (source === 'text') return !!this.textPic;
+    if (source === 'picture') return !!this.pic;
+    return this.state === 'ready' && this.slides.length > 0;
+  }
+
+  // ------------------------------------------------------------------ pasted text and pictures
+
+  /** New words, font or size for the text card. Drawn now (the panel waits for a pause in typing before sending words). */
+  setText(patch: { text?: string; font?: string; size?: number }): void {
+    if (this.disposed) return;
+    if (patch.text !== undefined) this.textValue = patch.text;
+    if (patch.font) this.textFont = patch.font;
+    if (patch.size !== undefined && Number.isFinite(patch.size)) this.textSize = Math.round(Math.max(TEXT_SIZE.min, Math.min(TEXT_SIZE.max, patch.size)));
+    this.drawText();
+    this.onChange();
+  }
+
+  private drawText(): void {
+    const next = renderText(this.textValue, this.textFont, this.textSize, this.aspect);
+    const old = this.textPic;
+    this.textPic = next;
+    this.textAspect = this.aspect;
+    old?.level.bitmap.close(); // nothing else holds it: frames are drawn on this same thread
+    if (!next && this.source === 'text') this.visible = false; // emptied while showing: nothing left to show
+  }
+
+  /** Opens a pasted or dropped picture, in place of the last one. It is not shown until the person asks. */
+  async openPicture(blob: Blob, name: string): Promise<void> {
+    if (this.disposed) return;
+    const gen = ++this.picGen;
+    this.picState = 'reading';
+    this.picError = '';
+    this.picName = name;
+    this.onChange();
+    try {
+      const d = await decodePicture(blob, name);
+      if (this.disposed || gen !== this.picGen) {
+        for (const l of d.levels) l.bitmap.close();
+        return;
+      }
+      const old = this.pic;
+      const whole = { x: 0, y: 0, w: d.width, h: d.height };
+      this.pic = { levels: d.levels, width: d.width, height: d.height, name, target: whole, crop: { ...whole } };
+      for (const l of old?.levels ?? []) l.bitmap.close();
+      this.picState = 'ready';
+    } catch (error) {
+      if (this.disposed || gen !== this.picGen) return;
+      // a picture already open stays open (as with a wrong file dropped mid-call)
+      this.picState = this.pic ? 'ready' : 'error';
+      this.picName = this.pic?.name ?? name;
+      this.picError = `${name}: ${error instanceof PictureError ? error.message : 'this picture could not be opened.'}`;
+    }
+    this.onChange();
+  }
+
+  pictureZoomTo(z: number, around?: { x: number; y: number }): void {
+    const p = this.pic;
+    if (!p) return;
+    p.target = zoomRect(p.target, z, around, p.width, p.height);
+    this.onChange();
+  }
+
+  pictureZoomBy(factor: number, around?: { x: number; y: number }): void {
+    if (this.pic) this.pictureZoomTo((this.pic.width / this.pic.target.w) * factor, around);
+  }
+
+  pictureCentreOn(x: number, y: number): void {
+    const p = this.pic;
+    if (!p) return;
+    p.target = clampRect({ ...p.target, x: x - p.target.w / 2, y: y - p.target.h / 2 }, p.width, p.height);
+    this.onChange();
+  }
+
+  pictureHome(): void {
+    const p = this.pic;
+    if (!p) return;
+    p.target = { x: 0, y: 0, w: p.width, h: p.height };
+    this.onChange();
+  }
+
+  /** Bigger or smaller: the text's size while text is shown, else the card's size. */
+  resizeShown(factor: number): void {
+    if (this.visible && this.source === 'text') this.setText({ size: this.textSize * factor });
+    else this.resizeBy(factor);
   }
 
   hide(): void {
@@ -410,19 +608,7 @@ export class Deck {
   zoomTo(z: number, around?: { x: number; y: number }): void {
     const s = this.slides[this.index];
     if (!s || this.mode === 'specific') return; // in Specific mode the part shown is the snapshot
-    z = Math.max(1, Math.min(MAX_ZOOM, z));
-    const aspect = this.target.w / this.target.h;
-    let w = s.width / z;
-    let h = w / aspect;
-    if (h > s.height) {
-      h = s.height;
-      w = h * aspect;
-    }
-    const at = around ?? { x: this.target.x + this.target.w / 2, y: this.target.y + this.target.h / 2 };
-    // keep the point under the pointer where it is in the crop
-    const ux = (at.x - this.target.x) / this.target.w;
-    const uy = (at.y - this.target.y) / this.target.h;
-    this.target = this.clamp({ x: at.x - ux * w, y: at.y - uy * h, w, h });
+    this.target = zoomRect(this.target, z, around, s.width, s.height);
     this.onChange();
   }
 
@@ -482,7 +668,7 @@ export class Deck {
   /** The card for the hand gestures. */
   card(): { ready: boolean; visible: boolean; center: { x: number; y: number }; size: number } {
     // where it is going, not where the easing has got to: a grab taken from the lagging place would pull it back
-    return { ready: this.state === 'ready', visible: this.visible, center: this.center ?? this.cardCenter(), size: this.size };
+    return { ready: this.hasContent(this.source), visible: this.visible, center: this.center ?? this.cardCenter(), size: this.size };
   }
 
   zoom(): number {
@@ -492,20 +678,7 @@ export class Deck {
 
   private clamp(r: Rect): Rect {
     const s = this.slides[this.index];
-    if (!s) return r;
-    let { w, h } = r;
-    const aspect = w / h;
-    if (w > s.width) {
-      w = s.width;
-      h = w / aspect;
-    }
-    if (h > s.height) {
-      h = s.height;
-      w = h * aspect;
-    }
-    const x = Math.max(0, Math.min(s.width - w, r.x));
-    const y = Math.max(0, Math.min(s.height - h, r.y));
-    return { x, y, w, h };
+    return s ? clampRect(r, s.width, s.height) : r;
   }
 
   info(): DeckInfo {
@@ -531,6 +704,33 @@ export class Deck {
       mode: this.mode,
       snapshots: this.snapshots.map((sn) => ({ slide: sn.slide, rect: { ...sn.rect } })),
       snapshot: this.mode === 'specific' ? this.snapshot : -1,
+      shown: this.source,
+      text: {
+        text: this.textValue,
+        font: this.textFont,
+        size: this.textSize,
+        sizeUsed: this.textPic?.sizeUsed ?? this.textSize,
+        fit: this.textPic?.fit ?? 'ok',
+        ready: !!this.textPic,
+        picture: this.textPic?.level.bitmap ?? null,
+      },
+      pic: this.pictureInfo(),
+    };
+  }
+
+  private pictureInfo(): PictureInfo {
+    const p = this.pic;
+    const small = p?.levels[p.levels.length - 1];
+    return {
+      state: this.picState,
+      error: this.picError,
+      name: p?.name ?? this.picName,
+      width: p?.width ?? 0,
+      height: p?.height ?? 0,
+      crop: p ? { ...p.target } : null,
+      zoom: p ? p.width / p.target.w : 1,
+      picture: small?.bitmap ?? null,
+      pictureScale: small?.scale ?? 1,
     };
   }
 
@@ -556,25 +756,42 @@ export class Deck {
       this.shownCenter = null;
       return false;
     }
-    const slide = this.slides[this.index];
-    const r = this.rendered.get(this.index);
-    if (!slide || !r) return false;
     // ease the crop toward where it is going
     const k = this.reduce ? 1 : 1 - Math.exp(-dt / 90);
     // the card itself follows the hands with a shorter time constant: the hand readings are smoothed already, and every
     // millisecond of easing on top is lag the person feels
     const kc = this.reduce ? 1 : 1 - Math.exp(-dt / (this.handDriven ? 40 : 90));
-    this.crop = {
-      x: this.crop.x + (this.target.x - this.crop.x) * k,
-      y: this.crop.y + (this.target.y - this.crop.y) * k,
-      w: this.crop.w + (this.target.w - this.crop.w) * k,
-      h: this.crop.h + (this.target.h - this.crop.h) * k,
-    };
-    const crop = this.crop;
-
+    const ease = (from: Rect, to: Rect): Rect => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, w: from.w + (to.w - from.w) * k, h: from.h + (to.h - from.h) * k });
     this.aspect = width / height;
     this.frameSize = { w: width, h: height };
-    this.shownSize += (this.size - this.shownSize) * kc;
+
+    let levels: Level[];
+    let crop: Rect;
+    let label: string | null = null;
+    let wantSize = this.size;
+    if (this.source === 'slides') {
+      const slide = this.slides[this.index];
+      const r = this.rendered.get(this.index);
+      if (!slide || !r) return false;
+      this.crop = ease(this.crop, this.target);
+      crop = this.crop;
+      levels = r.levels;
+      label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
+    } else if (this.source === 'text') {
+      if (this.textPic && Math.abs(this.textAspect - this.aspect) > 0.02) this.drawText(); // laid out for another video shape
+      const t = this.textPic;
+      if (!t) return false;
+      crop = { x: 0, y: 0, w: t.width, h: t.height };
+      levels = [t.level];
+      wantSize = t.heightShare;
+    } else {
+      const p = this.pic;
+      if (!p) return false;
+      p.crop = ease(p.crop, p.target);
+      crop = p.crop;
+      levels = p.levels;
+    }
+    this.shownSize += (wantSize - this.shownSize) * kc;
     // the card's size: `size` of the frame's height, unless that makes it too wide
     const margin = Math.round(height * 0.04);
     let H = height * this.shownSize;
@@ -610,8 +827,8 @@ export class Deck {
 
     // the closest picture at least as sharp as the card needs
     const need = W / crop.w; // frame pixels per slide pixel
-    let level = r.levels[0];
-    for (const l of r.levels) if (l.scale >= need) level = l;
+    let level = levels[0];
+    for (const l of levels) if (l.scale >= need) level = l;
 
     const radius = Math.max(4, height * 0.012);
     ctx.save();
@@ -634,8 +851,11 @@ export class Deck {
     ctx.drawImage(level.bitmap, crop.x * level.scale, crop.y * level.scale, crop.w * level.scale, crop.h * level.scale, x, y, W, H);
     ctx.restore();
 
+    if (label === null) {
+      ctx.restore();
+      return true;
+    }
     // the slide's name and where it is in the file, small, above the card
-    const label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
     const fs = Math.max(11, Math.round(height * 0.024));
     ctx.font = `600 ${fs}px "Google Sans", Roboto, system-ui, sans-serif`;
     const tw = ctx.measureText(label).width;
@@ -652,6 +872,37 @@ export class Deck {
     ctx.restore();
     return true;
   }
+}
+
+/** A box kept inside a W by H picture, its shape kept. */
+function clampRect(r: Rect, W: number, H: number): Rect {
+  let { w, h } = r;
+  const aspect = w / h;
+  if (w > W) {
+    w = W;
+    h = w / aspect;
+  }
+  if (h > H) {
+    h = H;
+    w = h * aspect;
+  }
+  return { x: Math.max(0, Math.min(W - w, r.x)), y: Math.max(0, Math.min(H - h, r.y)), w, h };
+}
+
+/** Zoomed to `z` (1 is the whole width), keeping the box's shape and the point `around` where it is in the box. */
+function zoomRect(target: Rect, z: number, around: { x: number; y: number } | undefined, W: number, H: number): Rect {
+  z = Math.max(1, Math.min(MAX_ZOOM, z));
+  const aspect = target.w / target.h;
+  let w = W / z;
+  let h = w / aspect;
+  if (h > H) {
+    h = H;
+    w = h * aspect;
+  }
+  const at = around ?? { x: target.x + target.w / 2, y: target.y + target.h / 2 };
+  const ux = (at.x - target.x) / target.w;
+  const uy = (at.y - target.y) / target.h;
+  return clampRect({ x: at.x - ux * w, y: at.y - uy * h, w, h }, W, H);
 }
 
 function roundRect(ctx: OffscreenCanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

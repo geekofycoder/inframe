@@ -107,7 +107,7 @@ export function installCamera(hooks: CameraHooks): Camera {
             try {
               out = hooks.frame(p, frame);
             } catch (error) {
-              console.warn('[Hand globe] A frame could not be drawn; the plain frame is sent.', error);
+              console.warn('[InFrame] A frame could not be drawn; the plain frame is sent.', error);
               out = frame;
             }
             controller.enqueue(out);
@@ -132,7 +132,7 @@ export function installCamera(hooks: CameraHooks): Camera {
           stream.removeTrack(track);
           stream.addTrack(wrapped);
         } catch (error) {
-          console.warn('[Hand globe] Could not wrap the camera; Meet gets the plain camera instead.', error);
+          console.warn('[InFrame] Could not wrap the camera; Meet gets the plain camera instead.', error);
         }
       }
       return stream;

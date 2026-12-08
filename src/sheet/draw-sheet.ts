@@ -62,7 +62,7 @@ export function drawSlide(ctx: Ctx, slide: Slide, scale: number, pictures: Map<o
         drawShape(ctx, d);
       }
     } catch (error) {
-      console.warn('[Hand globe] A drawing on the slide could not be drawn.', error);
+      console.warn('[InFrame] A drawing on the slide could not be drawn.', error);
     }
     ctx.restore();
   }

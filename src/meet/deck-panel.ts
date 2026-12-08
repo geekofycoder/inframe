@@ -39,6 +39,8 @@ export interface DeckSection {
   onKey(e: KeyboardEvent): boolean;
   /** Whether the snapshot picker is open (it takes the keys while it is). */
   pickerOpen(): boolean;
+  /** Closing the tool: shuts the picker and stops listening to the window. */
+  destroy(): void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -452,13 +454,23 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   overlay.addEventListener('pointerdown', (e) => {
     if (e.target === overlay) closePicker(); // a click on the dimmed backdrop
   });
-  window.addEventListener('resize', () => {
-    if (!overlay.hidden) void pickerGo(pickSlide);
-  });
+  const gone = new AbortController();
+  window.addEventListener(
+    'resize',
+    () => {
+      if (!overlay.hidden) void pickerGo(pickSlide);
+    },
+    { signal: gone.signal },
+  );
 
   return {
     section,
     pickerOpen: () => !overlay.hidden,
+    destroy() {
+      overlay.hidden = true;
+      box = null;
+      gone.abort();
+    },
     onKey(e) {
       if (!last || last.state !== 'ready' || e.metaKey || e.ctrlKey || e.altKey) return false;
       const specific = last.mode === 'specific';
@@ -538,8 +550,9 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
         b.classList.toggle('on', info.place === p);
         b.setAttribute('aria-pressed', String(info.place === p));
       }
-      main.textContent = info.visible ? 'Hide from my video' : 'Show in my video';
-      main.setAttribute('aria-pressed', String(info.visible));
+      const on = info.visible && info.shown === 'slides'; // the card may be showing the Text or Picture tab's instead
+      main.textContent = on ? 'Hide from my video' : 'Show in my video';
+      main.setAttribute('aria-pressed', String(on));
       fileName.textContent = info.file;
       fileName.title = info.file;
       const bits: string[] = [];

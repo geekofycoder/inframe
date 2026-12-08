@@ -20,6 +20,9 @@ Open the site (`index.html`) and drag the **InFrame** button to your bookmarks b
 4. Press **Show in my video**. The slide appears on a card beside you, with its name and number above it.
 5. **What others see** shows your video as the call sees it, the right way round (your own Meet preview is a mirror, so writing
    in it looks backwards to you only). It is shown while a slide is, and folds away.
+6. **×** at the right of the title bar closes it: the slide leaves your video at once, and the file, the pictures drawn from it,
+   the hand model and the panel are let go. Your video keeps running untouched. Click the bookmark again for a fresh panel (no
+   need to turn the camera off and on again). Snapshots saved for a file stay in this browser and come back with that file.
 
 On any other site the bookmark only says that it works in Google Meet.
 
@@ -32,14 +35,34 @@ On any other site the bookmark only says that it works in Google Meet.
   in a strip; click one to show it, × to delete it. Prepare them before the meeting, or take one on the spot. They are remembered
   for that file (by name, size and slide count) in this browser.
 
+### Text and pictures
+
+The panel has three tabs: **Slides**, **Text** and **Picture**. One thing is in the video at a time, whatever you last pressed
+**Show in my video** for; the card keeps its place, and a dot on a tab marks what is showing.
+
+- **Text**: paste or type in the box, choose a font (Arial, Verdana, Trebuchet MS, Georgia, Times New Roman, Courier New, Comic
+  Sans MS: those this browser has) and a size, then **Show in my video**. A white card with dark writing; it changes as you
+  change it. The size is pixels on a video 720 pixels tall (40 by default), so it reads the same in any window; lines wrap at
+  about 60% of the video's width; long text is made smaller to fit, and past the smallest size only its start is shown. Plain
+  text only (line breaks kept).
+- **Picture**: copy a screenshot (Mac ⌘⌃⇧4, Windows Windows key+Shift+S) or any picture, click the panel and paste, or drop or
+  choose one, then **Show in my video**. Zoom into part of it as with slides. PNG, JPEG, WebP, GIF (first frame) and BMP; not
+  iPhone HEIC photos or SVG drawings.
+- A paste on the panel goes to Text when the clipboard has words, else to Picture when it has a picture; a dropped picture goes
+  to Picture, a dropped .pptx or .xlsx to Slides. Nothing pasted goes into the video until you press Show (a clipboard can hold
+  something private): pasted into a tab that is in the video, the card leaves the video until you press Show again. Typing in
+  the box changes the video as you type. Nothing pasted is saved: × or a reload clears it. Pastes outside the panel (Meet's chat) are left
+  alone.
+
 ### Keys, mouse and hands
 
 - **Keys**, only while the panel has focus (click on it; a "Keys on" badge shows in the title bar), so typing in Meet's chat never
   changes a slide: ← → next and previous slide (in Specific mode, snapshot), ↑ ↓ card bigger and smaller, + − zoom, 0 the whole
-  slide, P show or hide, S take a snapshot, E switch Entire and Specific. In the picker: ← → slide, Enter present, Escape cancel.
+  slide, P show or hide, S take a snapshot, E switch Entire and Specific. On the Text tab ↑ ↓ change the text's size; on the
+  Picture tab + − 0 zoom it. Typing in the text box only types. In the picker: ← → slide, Enter present, Escape cancel.
 - **Mouse**: drag the card on **What others see** to put it anywhere; scroll on it to resize it. **Left / Centre / Right** put it
   at a side (as you see yourself). The Size slider sets its height.
-- **Hand**: hold up two fingers (index and middle) and move your hand; the card follows, as far as your hand goes. Lower the
+- **Hand**: hold up two fingers (index and middle) and move your hand; the card (slide, text or picture) follows, as far as your hand goes. Lower the
   fingers to let go. That is all the hands do (the earlier hand gestures for opening, resizing and swiping were removed at the
   user's request). The hand model is only run while a slide is showing.
 
@@ -104,7 +127,11 @@ build; that `meet.js` has nothing Meet's rules refuse; and on the Meet stand-in:
 position after a reload), the camera stand-in and MediaPipe on the page's thread, the sample deck in the sent video (its shape, the
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), zooming to a chart, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
-modes, the snapshots remembered after a reload, the two-finger move (and that a swipe and a pinch change nothing), dragging and
+modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
+running), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
+both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
+the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), the two-finger move (and that a swipe and a pinch change nothing), dragging and
 scrolling on the preview, a wrong file refused, an Excel file, a dropped file, the cost per frame, hiding, and no security-policy
 complaints.
 

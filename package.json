@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts",
+    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "test:live": "SITE_URL=https://geekofycoder.github.io/inframe node scripts/browser-check.mjs",
     "deploy": "node scripts/deploy.mjs",

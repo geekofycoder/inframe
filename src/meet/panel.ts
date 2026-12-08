@@ -4,11 +4,20 @@
 //
 // Keys work only while the panel has focus (click on it), so typing in Meet's chat never changes a slide; a "Keys on" badge in
 // the title bar shows when they do. Drag the title bar to move the panel (the arrow keys on it move it too); click it to fold.
+// The × at its right closes the tool (main.ts lets everything go); the bookmark opens a fresh one.
+//
+// Three tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts). One thing is in the video at a time; a dot on a tab
+// marks what is. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
+// words, else to Picture when it has a picture; a dropped picture goes to Picture, a dropped .pptx or .xlsx to Slides. Pasted
+// or dropped text or pictures are never shown until Show: if that tab is in the video, the card is taken out first.
 
 import { BRAND } from '../brand.ts';
 import { createDeckSection } from './deck-panel.ts';
 import type { DeckActions } from './deck-panel.ts';
-import type { DeckInfo } from './deck.ts';
+import type { DeckInfo, Source } from './deck.ts';
+import { createPictureSection, createTextSection } from './paste-panel.ts';
+import type { PasteActions } from './paste-panel.ts';
+import { looksLikePicture } from './clip.ts';
 
 export interface PanelInfo {
   state: 'busy' | 'warn' | 'live' | 'error';
@@ -17,8 +26,17 @@ export interface PanelInfo {
   deck: DeckInfo;
 }
 
+export interface PanelActions extends DeckActions, PasteActions {
+  /** The × in the title bar. */
+  close(): void;
+  /** Scrolling on the card in the preview: the text's size while text is shown, else the card's size. */
+  resizeShown(factor: number): void;
+}
+
 export interface Panel {
   host: HTMLElement;
+  /** Takes the panel off the page and stops listening to the window. */
+  destroy(): void;
   update(info: PanelInfo): void;
   setOpen(open: boolean): void;
   /** The small copy of the video others see. Draw on it a few times a second while it is shown. */
@@ -36,7 +54,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 }
 
 const POSITION_KEY = `${BRAND.id}:panel-position`;
-const OPEN_KEY = `${BRAND.id}:panel-open`;
 const PREVIEW_KEY = `${BRAND.id}:preview-open`;
 
 function read<T>(key: string, fallback: T): T {
@@ -56,7 +73,7 @@ function write(key: string, value: unknown): void {
   }
 }
 
-export function createPanel(actions: DeckActions): Panel {
+export function createPanel(actions: PanelActions): Panel {
   const host = el('div');
   host.id = `${BRAND.id}-panel`;
   const root = host.attachShadow({ mode: 'open' });
@@ -64,16 +81,47 @@ export function createPanel(actions: DeckActions): Panel {
 
   const statusText = el('span', 'status-text', 'Starting…');
   const keysBadge = el('span', 'keys', 'Keys on');
-  keysBadge.title = 'The panel has focus: ← → change slide, ↑ ↓ size, + − zoom, P show or hide, S snapshot, E switch Entire and Specific.';
+  keysBadge.title = 'The panel has focus: paste text or a picture, ← → change slide, ↑ ↓ size, + − zoom, P show or hide, S snapshot, E switch Entire and Specific.';
   const head = el('button', 'head');
   head.type = 'button';
   head.setAttribute('aria-expanded', 'true');
   head.title = 'Drag to move. Click to show or hide. Arrow keys move it too.';
   head.append(el('span', 'dot'), el('span', 'title', BRAND.name), keysBadge, statusText);
+  const closeButton = el('button', 'close', '×');
+  closeButton.type = 'button';
+  closeButton.setAttribute('aria-label', `Close ${BRAND.name}`);
+  closeButton.title = `Close ${BRAND.name}: the slide leaves your video and the file is let go. Click the bookmark to start again.`;
+  closeButton.addEventListener('click', () => actions.close());
+  const bar = el('div', 'bar');
+  bar.append(head, closeButton);
 
   const hint = el('p', 'hint');
   hint.hidden = true;
   const deck = createDeckSection(actions, root);
+  const text = createTextSection(actions);
+  const picture = createPictureSection(actions);
+
+  // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
+  const tabList = el('div', 'tabs');
+  tabList.setAttribute('role', 'tablist');
+  const tabs = new Map<Source, { button: HTMLButtonElement; section: HTMLElement }>();
+  let tab: Source = 'slides';
+  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section]] as const) {
+    const b = el('button', 'tab', name);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.addEventListener('click', () => setTab(key));
+    tabList.append(b);
+    tabs.set(key, { button: b, section });
+  }
+  function setTab(t: Source): void {
+    tab = t;
+    for (const [k, { button, section }] of tabs) {
+      button.setAttribute('aria-selected', String(k === t));
+      section.hidden = k !== t;
+    }
+  }
+  setTab('slides');
 
   // ---- what others see: the video that is sent, not mirrored
   const preview = el('canvas', 'preview');
@@ -142,18 +190,18 @@ export function createPanel(actions: DeckActions): Panel {
     (e) => {
       if (!overCard(e)) return;
       e.preventDefault();
-      actions.resizeBy(Math.exp(-e.deltaY * 0.0025));
+      actions.resizeShown(Math.exp(-e.deltaY * 0.0025));
     },
     { passive: false },
   );
 
-  const foot = el('p', 'foot', 'Click the panel, then: ← → slide · ↑ ↓ size · + − zoom · P show or hide · S snapshot · E Entire or Specific. Hold up two fingers and move your hand to move the slide in your video. Your own Meet preview is a mirror; others see the writing the right way round.');
+  const foot = el('p', 'foot', `Click the panel, then: ${/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V'} paste text or a picture · ← → slide · ↑ ↓ size · + − zoom · P show or hide · S snapshot · E Entire or Specific. Hold up two fingers and move your hand to move the card in your video. Your own Meet preview is a mirror; others see the writing the right way round.`);
   const body = el('div', 'body');
-  body.append(hint, deck.section, previewBlock, foot);
+  body.append(tabList, hint, deck.section, text.section, picture.section, previewBlock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
-  card.append(head, body);
+  card.append(bar, body);
   root.append(style, card);
   (document.body || document.documentElement).append(host);
 
@@ -164,22 +212,53 @@ export function createPanel(actions: DeckActions): Panel {
   });
   card.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t === head) return; // the title bar's arrow keys move the panel (its own handler)
-    if (t instanceof HTMLInputElement) {
-      if (t.type === 'range') e.stopPropagation(); // a slider keeps its own arrow keys
+    if (t === head || t === closeButton) return; // the title bar's arrow keys move the panel (its own handler)
+    if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement) {
+      if (t.type === 'range' || t instanceof HTMLSelectElement) e.stopPropagation(); // a slider or list keeps its own arrow keys
       return;
     }
-    if (deck.onKey(e)) {
+    if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
+    const used = tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : picture.onKey(e);
+    if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
     }
   });
 
-  // an .xlsx or .pptx dropped anywhere on the panel opens
+  // typing in the text box: the "Keys on" badge would be wrong (the keys type)
+  text.box.addEventListener('focus', () => card.classList.add('typing'));
+  text.box.addEventListener('blur', () => card.classList.remove('typing'));
+
+  // a paste on the panel: words go to Text (in place of what is there), else a picture goes to Picture. Neither is shown in
+  // the video until the person presses Show. A paste into the text box itself goes in at the cursor, as in any text box.
+  card.addEventListener('paste', (e) => {
+    const data = e.clipboardData;
+    if (!data) return;
+    const words = data.getData('text/plain');
+    const file = [...data.files].find((f) => looksLikePicture(f)) ?? [...data.items].find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile() ?? null;
+    const inBox = e.composedPath()[0] === text.box;
+    if (words.trim()) {
+      actions.hideIf('text'); // what is pasted is not in the video until the person presses Show
+      if (inBox) return; // it goes in at the cursor, as in any text box
+      e.preventDefault();
+      setOpen(true);
+      setTab('text');
+      text.fill(words);
+    } else if (file) {
+      e.preventDefault();
+      actions.hideIf('picture');
+      setOpen(true);
+      setTab('picture');
+      actions.openPicture(file, file.name && !/^image\.\w+$/.test(file.name) ? file.name : 'Pasted picture');
+    }
+  });
+
+  // a file dropped anywhere on the panel opens: a picture in Picture, a .pptx or .xlsx in Slides; dropped words go to Text
   card.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes('Files')) return;
+    const types = e.dataTransfer?.types ?? [];
+    if (!types.includes('Files') && !types.includes('text/plain')) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
     card.classList.add('dropping');
   });
   card.addEventListener('dragleave', (e) => {
@@ -188,16 +267,32 @@ export function createPanel(actions: DeckActions): Panel {
   card.addEventListener('drop', (e) => {
     card.classList.remove('dropping');
     const f = e.dataTransfer?.files?.[0];
-    if (!f) return;
+    if (f) {
+      e.preventDefault();
+      setOpen(true);
+      if (looksLikePicture(f)) {
+        actions.hideIf('picture');
+        setTab('picture');
+        actions.openPicture(f, f.name);
+      } else {
+        setTab('slides');
+        actions.openFile(f);
+      }
+      return;
+    }
+    const words = e.dataTransfer?.getData('text/plain') ?? '';
+    if (!words.trim()) return;
+    actions.hideIf('text');
+    if (e.composedPath()[0] === text.box) return; // dropped on the box: it goes in where it lands
     e.preventDefault();
     setOpen(true);
-    actions.openFile(f);
+    setTab('text');
+    text.fill(words);
   });
 
   const setOpen = (open: boolean): void => {
     card.classList.toggle('closed', !open);
     head.setAttribute('aria-expanded', String(open));
-    write(OPEN_KEY, open);
     keepInView();
   };
 
@@ -268,21 +363,34 @@ export function createPanel(actions: DeckActions): Panel {
     e.stopPropagation(); // arrow keys pressed here are not Meet's shortcuts
     place(card.offsetLeft + move[0], card.offsetTop + move[1], true);
   });
-  window.addEventListener('resize', keepInView);
-  new ResizeObserver(() => keepInView()).observe(card);
+  const gone = new AbortController();
+  window.addEventListener('resize', keepInView, { signal: gone.signal });
+  const sizeWatch = new ResizeObserver(() => keepInView());
+  sizeWatch.observe(card);
 
   const saved = read<{ x: number; y: number } | null>(POSITION_KEY, null);
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) home = { x: saved.x, y: saved.y };
-  setOpen(read(OPEN_KEY, true));
+  setOpen(true); // a click on the bookmark always shows the whole panel
 
   return {
     host,
     setOpen,
+    destroy() {
+      deck.destroy();
+      text.destroy();
+      picture.destroy();
+      gone.abort();
+      sizeWatch.disconnect();
+      host.remove();
+    },
     preview,
     previewShown: () => !card.classList.contains('closed') && !previewBlock.hidden && previewOpen,
-    keysActive: () => card.matches(':focus-within') && !deck.pickerOpen(),
+    keysActive: () => card.matches(':focus-within') && !deck.pickerOpen() && !card.classList.contains('typing'),
     update(info) {
       deck.update(info.deck);
+      text.update(info.deck);
+      picture.update(info.deck);
+      for (const [k, { button }] of tabs) button.classList.toggle('live', info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
       previewBlock.hidden = !info.deck.visible;
       preview.title = info.deck.visible ? 'Drag the slide here to move it. Scroll on it to resize it.' : '';
@@ -306,7 +414,11 @@ const CSS = `
   .panel.closed .body { display: none; }
   .panel.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
   button { font: inherit; color: inherit; }
-  .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; cursor: grab; touch-action: none; user-select: none; border-radius: 12px; }
+  .bar { display: flex; align-items: center; gap: 2px; padding-right: 6px; }
+  .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 10px 6px 10px 12px; cursor: grab; touch-action: none; user-select: none; border-radius: 12px; }
+  .close { all: unset; box-sizing: border-box; flex: none; width: 28px; height: 28px; border-radius: 8px; text-align: center; line-height: 27px; font-size: 19px; color: var(--muted); cursor: pointer; }
+  .close:hover { background: var(--surface-2); color: var(--ink); }
+  .close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .panel.dragging { box-shadow: 0 16px 40px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4); }
   .panel.dragging .head { cursor: grabbing; }
   .head:hover { background: var(--surface-2); }
@@ -318,6 +430,19 @@ const CSS = `
   .title { font-weight: 600; font-size: 13.5px; }
   .keys { display: none; padding: 1px 6px; border-radius: 999px; background: #1d3b38; color: #c9f1ec; font-size: 11px; font-weight: 600; }
   .panel:focus-within .keys { display: inline-block; }
+  .panel.typing .keys { display: none; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 -2px; }
+  .tab { all: unset; box-sizing: border-box; position: relative; padding: 6px 10px 7px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; border-radius: 6px 6px 0 0; }
+  .tab:hover { color: var(--ink); }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+  .tab.live::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 6px; vertical-align: 2px; border-radius: 50%; background: var(--ok); }
+  .text-box { box-sizing: border-box; width: 100%; min-height: 84px; max-height: 220px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; }
+  .text-box::placeholder { color: #8d889c; }
+  .text-box:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  .select { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; }
+  .field.with-value { grid-template-columns: 48px 1fr 30px; }
+  .value { color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .text-preview { display: block; justify-self: center; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
   .status-text { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
   .body { display: grid; gap: 10px; padding: 0 12px 12px; }
   .hint { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a3020; color: var(--warn); font-size: 12px; }
@@ -325,7 +450,7 @@ const CSS = `
   .main { padding: 9px 12px; border: 0; border-radius: 8px; background: var(--accent); color: #06201d; font-weight: 600; cursor: pointer; }
   .main:disabled { opacity: .45; cursor: default; }
   .main:active, .small:active, .chip:active, .seg:active { transform: scale(.97); }
-  .main:focus-visible, .small:focus-visible, input:focus-visible, .tab:focus-visible, .chip:focus-visible, .link:focus-visible, .thumb:focus-visible, .seg:focus-visible, .snap-show:focus-visible, .snap-del:focus-visible, .icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .main:focus-visible, .small:focus-visible, input:focus-visible, .tab:focus-visible, .select:focus-visible, .chip:focus-visible, .link:focus-visible, .thumb:focus-visible, .seg:focus-visible, .snap-show:focus-visible, .snap-del:focus-visible, .icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .field { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; }
   .field > span { color: var(--muted); font-size: 12px; }
   input[type="range"] { width: 100%; accent-color: var(--accent); }

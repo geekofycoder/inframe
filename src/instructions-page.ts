@@ -40,6 +40,7 @@ export function renderInstructions(root: HTMLElement): void {
           <li>Drop a .pptx or .xlsx file on the panel, or choose one. Each slide (each sheet of a workbook) can be shown. Hidden slides are left out.</li>
           <li>Press Show in my video. Use ‹ and › to change slide.</li>
           <li>What others see, under the controls, is your video as the call sees it, the right way round. Your own Meet preview is a mirror, so its writing looks backwards to you only.</li>
+          <li>When you are done, press × at the right of the panel's title bar. The slide leaves your video at once, the file is let go, and the panel closes. Click the bookmark again for a fresh panel (no need to turn the camera off and on again). Snapshots you saved for a file come back when you open that file again.</li>
         </ol>
       </section>
 
@@ -55,11 +56,23 @@ export function renderInstructions(root: HTMLElement): void {
       </section>
 
       <section class="block">
+        <h2>Text and pictures</h2>
+        <p>Besides slides, the panel has a Text tab and a Picture tab. One thing is in your video at a time: whatever you last pressed Show in my video for. The card stays where you put it, and a dot on a tab marks what is showing.</p>
+        <dl>
+          <dt>Text</dt>
+          <dd>Paste or type text in the box, choose a font and a size, then press Show in my video. It appears on a white card with dark writing, and changes as you change it. Long text is made smaller to fit the video. Only plain text is kept: bold, colours and bullets are dropped, line breaks are kept.</dd>
+          <dt>Picture</dt>
+          <dd>Copy a screenshot (on a Mac ⌘⌃⇧4, on Windows Windows key+Shift+S) or any picture, click the panel and paste (⌘V or Ctrl+V), or drop a picture on it. Press Show in my video. You can zoom into part of it, as with slides. PNG, JPEG, WebP and GIF work; iPhone HEIC photos and SVG drawings do not.</dd>
+        </dl>
+        <p>A paste anywhere on the panel goes to Text when you copied words, and to Picture when you copied a picture. It is never shown until you press Show, as a clipboard can hold something private: if that tab is in your video when you paste, the card leaves the video until you press Show again. Typing in the text box changes the video as you type. Nothing you paste is saved: closing with × or reloading Meet clears it. A paste into Meet's chat is left alone.</p>
+      </section>
+
+      <section class="block">
         <h2>Mouse, keys and hands</h2>
         <ul>
-          <li>Keys work when you have clicked on the panel (a "Keys on" badge shows in its title bar), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller, + − zoom, 0 the whole slide, P show or hide, S take a snapshot, E switch between Entire and Specific.</li>
+          <li>Keys work when you have clicked on the panel (a "Keys on" badge shows in its title bar), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
           <li>The mouse: drag the slide on the What others see picture to put it anywhere, and scroll on it to resize it. Left, Centre and Right put it at a side.</li>
-          <li>Your hand: hold up two fingers (index and middle) and move your hand; the slide follows. Lower the fingers to let go. That is all the hands do.</li>
+          <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture. Lower the fingers to let go. That is all the hands do.</li>
         </ul>
       </section>
 
