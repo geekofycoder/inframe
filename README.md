@@ -28,8 +28,9 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Entire presentation, or a specific part
 
-- **Entire presentation**: whole slides; ‹ › change slide. You can zoom in: drag the box on the small picture of the slide,
-  scroll on it, use the Zoom slider, or press a chart's name to fill the card with that chart.
+- **Entire presentation**: whole slides; ‹ › change slide. You can zoom in with the Zoom slider or + −, or press a chart's
+  name to fill the card with that chart. (The panel shows no copy of the slide: you have the file, and **What others see**
+  shows what is in the video.)
 - **Specific part**: snapshots. **Take a snapshot** opens the slide large over Meet (only you see it); drag a box round the part
   you want (drag inside the box to move it), then **Present this part** (shown at once) or **Save for later**. The snapshots sit
   in a strip; click one to show it, × to delete it. Prepare them before the meeting, or take one on the spot. They are remembered

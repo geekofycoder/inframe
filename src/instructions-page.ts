@@ -49,7 +49,7 @@ export function renderInstructions(root: HTMLElement): void {
         <p>The panel has two modes.</p>
         <dl>
           <dt>Entire presentation</dt>
-          <dd>Whole slides. You can still zoom in: drag the box on the small picture of the slide, scroll on it, or press a chart's name to fill the card with that chart.</dd>
+          <dd>Whole slides. You can still zoom in with the Zoom slider or + and −, or press a chart's name to fill the card with that chart.</dd>
           <dt>Specific part</dt>
           <dd>Snapshots: parts of slides you have boxed. Press Take a snapshot, drag a box round the part you want on the large picture of the slide, then Present this part (or Save for later). Prepare a few before the meeting, then step through them; or take one on the spot when something comes up. Snapshots are remembered for the file in this browser.</dd>
         </dl>

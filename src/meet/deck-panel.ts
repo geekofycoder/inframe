@@ -58,8 +58,6 @@ function button(text: string, className: string, onClick: () => void, label?: st
   return b;
 }
 
-const THUMB_W = 262;
-const THUMB_MAX_H = 160;
 
 /** `overlayRoot` is where the snapshot picker goes (the panel's shadow root), so it can cover the window. */
 export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot): DeckSection {
@@ -99,13 +97,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const nav = el('div', 'nav');
   nav.append(prev, where, next);
 
-  // Entire: the slide with a box round the part in the video (drag it, scroll to zoom), chart buttons, the zoom
-  const thumb = el('canvas', 'thumb');
-  thumb.tabIndex = 0;
-  thumb.setAttribute('role', 'img');
-  thumb.title = 'Drag the box to move round the slide. Scroll to zoom.';
-  const thumbBox = el('div', 'thumb-box');
-  thumbBox.append(thumb);
+  // Entire: chart buttons and the zoom
   const chips = el('div', 'chips');
   const zoom = el('input');
   zoom.type = 'range';
@@ -117,7 +109,8 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const zoomRow = el('label', 'field');
   zoomRow.append(el('span', undefined, 'Zoom'), zoom);
   const entireView = el('div', 'view');
-  entireView.append(thumbBox, chips, zoomRow);
+  // no copy of the slide here: the presenter has the file, and "What others see" shows what is in the video (asked 9 Dec 2026)
+  entireView.append(chips, zoomRow);
 
   // Specific: the snapshots, as a strip
   const strip = el('div', 'strip');
@@ -157,106 +150,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   ready.hidden = true; // until a file is open (and so the panel is short from the start)
   section.append(input, message, drop, ready);
 
-  // ---- the thumbnail: dragging and scrolling on it (Entire mode)
-  const toSlide = (e: PointerEvent | WheelEvent): { x: number; y: number } | null => {
-    const s = last?.slides[last.index];
-    if (!s) return null;
-    const r = thumb.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * s.width, y: ((e.clientY - r.top) / r.height) * s.height };
-  };
-  let grab: { id: number; dx: number; dy: number } | null = null;
-  thumb.addEventListener('pointerdown', (e) => {
-    const p = toSlide(e);
-    const c = last?.crop;
-    if (!p || !c || e.button !== 0) return;
-    const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
-    const mid = { x: c.x + c.w / 2, y: c.y + c.h / 2 };
-    grab = { id: e.pointerId, dx: inside ? p.x - mid.x : 0, dy: inside ? p.y - mid.y : 0 };
-    if (!inside) actions.centreOn(p.x, p.y);
-    try {
-      thumb.setPointerCapture(e.pointerId);
-    } catch {
-      // the pointer is already gone
-    }
-    e.preventDefault();
-  });
-  thumb.addEventListener('pointermove', (e) => {
-    if (!grab || e.pointerId !== grab.id) return;
-    const p = toSlide(e);
-    if (p) actions.centreOn(p.x - grab.dx, p.y - grab.dy);
-  });
-  const release = (e: PointerEvent): void => {
-    if (grab && e.pointerId === grab.id) grab = null;
-  };
-  thumb.addEventListener('pointerup', release);
-  thumb.addEventListener('pointercancel', release);
-  thumb.addEventListener(
-    'wheel',
-    (e) => {
-      const p = toSlide(e);
-      if (!p) return;
-      e.preventDefault();
-      actions.zoomBy(Math.exp(-e.deltaY * 0.0025), p);
-    },
-    { passive: false },
-  );
-
-  let thumbFor = '';
   let chipsFor = '';
-  function drawThumb(info: DeckInfo): void {
-    const s = info.slides[info.index];
-    if (!s) return;
-    // only when what it shows has changed: the panel refreshes often, and the hands are read on this same thread
-    const c0 = info.crop;
-    const key = `${info.file}|${info.index}|${!!info.picture}|${c0 ? [c0.x, c0.y, c0.w, c0.h].map((v) => v.toFixed(1)).join(',') : ''}|${window.devicePixelRatio}`;
-    if (key === thumbFor) return;
-    thumbFor = key;
-    let w = THUMB_W;
-    let h = (w * s.height) / s.width;
-    if (h > THUMB_MAX_H) {
-      h = THUMB_MAX_H;
-      w = (h * s.width) / s.height;
-    }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(w * dpr);
-    const ch = Math.round(h * dpr);
-    if (thumb.width !== cw || thumb.height !== ch) {
-      thumb.width = cw;
-      thumb.height = ch;
-      thumb.style.width = `${w}px`;
-      thumb.style.height = `${h}px`;
-    }
-    const ctx = thumb.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, cw, ch);
-    if (info.picture) {
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(info.picture, 0, 0, cw, ch);
-    } else {
-      thumbFor = ''; // draw again when the picture arrives
-      ctx.fillStyle = '#6b6878';
-      ctx.font = `${12 * dpr}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Drawing the slide…', cw / 2, ch / 2);
-    }
-    const c = info.crop;
-    if (!c) return;
-    const k = cw / s.width;
-    const box = { x: c.x * k, y: c.y * k, w: c.w * k, h: c.h * k };
-    const whole = c.w >= s.width - 0.5 && c.h >= s.height - 0.5;
-    if (!whole) {
-      ctx.fillStyle = 'rgba(20,20,28,0.45)';
-      ctx.beginPath();
-      ctx.rect(0, 0, cw, ch);
-      ctx.rect(box.x, box.y, box.w, box.h);
-      ctx.fill('evenodd');
-    }
-    ctx.strokeStyle = '#46c2b4';
-    ctx.lineWidth = 2 * dpr;
-    ctx.strokeRect(box.x + dpr, box.y + dpr, Math.max(2, box.w - 2 * dpr), Math.max(2, box.h - 2 * dpr));
-  }
-
   // ---- the snapshot strip
   const stripCache = new Map<string, HTMLCanvasElement>();
   let stripFor = '';
@@ -526,8 +420,6 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       } else {
         where.textContent = `${s.name} · ${info.index + 1} of ${info.slides.length}`;
         prev.disabled = next.disabled = info.slides.length < 2;
-        thumb.setAttribute('aria-label', `${s.name}. The box shows the part in your video.`);
-        drawThumb(info);
         const key = `${info.file}|${info.index}|${s.charts.map((c) => c.label).join('|')}`;
         if (key !== chipsFor) {
           chipsFor = key;
