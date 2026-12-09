@@ -1,18 +1,22 @@
-// What the hands do to the presentation card in Meet: they move it, and nothing else. Opening, resizing, zooming and changing
-// slide are done with the mouse and keyboard on the panel (the person asked for that, 7 December 2026; the two-hand opening,
-// the one-hand resize and the swipe of earlier versions were removed). No camera, drawing or DOM in here: it is fed the same
+// What the hands do to the presentation card in Meet: they move it, and resize it with both hands. Opening, zooming and
+// changing slide are done with the mouse and keyboard on the panel (the person asked for that, 7 December 2026; the two-hand
+// opening, the one-hand resize and the swipe of earlier versions were removed; the two-hand resize came back on 9 December).
+// The panel's "Lock my gestures" stops all of it (main.ts). No camera, drawing or DOM in here: it is fed the same
 // hand frames as the globe's gestures (from a HandRig) and the card as it is now, and says where to move the card. Erasable
 // TypeScript only, so the offline checks run it under plain `node`.
 //
 //   card showing:  two fingers (index and middle) up on one hand, the other hand not pinching -> move: the card follows that
 //                  hand, as far as the hand goes
+//                  both hands pinched -> resize: spreading them makes the card bigger, bringing them together smaller, from
+//                  the size it had when they took hold; a small change in the spread is ignored, so a hand that shakes or
+//                  relaxes a little does not change it
 //                  anything else -> it stays where it was left
 //
 // Positions are the gestures' own: picture heights, x mirrored like the person's own preview, so the card follows the hand in
 // what the person sees.
 
 import type { Vec2 } from '../common/geometry.ts';
-import { clamp } from '../common/geometry.ts';
+import { clamp, dist } from '../common/geometry.ts';
 import type { GestureFrame } from '../hands/types.ts';
 
 /** First guesses, not tried on real hands. */
@@ -26,9 +30,13 @@ export const DECK_TUNING = {
    */
   moveDwellS: 0.12,
   moveGraceS: 0.45,
+  /** The spread between the pinches may change by this share before the size follows (the old one-hand resize was too touchy). */
+  resizeDeadZone: 0.1,
+  /** A spread shorter than this (picture heights) is too close to measure against. */
+  minSpread: 0.05,
 };
 
-export type DeckMode = 'off' | 'still' | 'move';
+export type DeckMode = 'off' | 'still' | 'move' | 'resize';
 
 /** The card as it is now. The hands do nothing unless a file is open (`ready`) and the card is showing. */
 export interface DeckCard {
@@ -44,6 +52,8 @@ export interface DeckHands {
   center?: Vec2;
   /** The hand that is moving the card. */
   hand?: 'a' | 'b';
+  /** Resizing: the card's size over its size when both hands took hold ('resize' in events marks that moment). */
+  scale?: number;
   events: string[];
 }
 
@@ -56,12 +66,15 @@ export class DeckGestures {
   private twoGap = { a: 0, b: 0 };
   /** Moving: which hand, where it was when it took hold, and where the card was then. */
   private grab: { hand: SideKey; from: Vec2; center: Vec2 } | null = null;
+  /** Resizing: the spread between the pinches when both took hold. */
+  private squeeze: number | null = null;
 
   reset(): void {
     this.mode = 'off';
     this.twoFor = { a: 0, b: 0 };
     this.twoGap = { a: 0, b: 0 };
     this.grab = null;
+    this.squeeze = null;
   }
 
   private twoOk(side: SideKey): boolean {
@@ -90,6 +103,20 @@ export class DeckGestures {
     }
 
     const both = f.a.held && f.b.held;
+    if (both && f.a.tracked && f.b.tracked) {
+      const spread = Math.max(dist(f.a.pos, f.b.pos), DECK_TUNING.minSpread);
+      if (this.mode !== 'resize' || this.squeeze === null) {
+        this.squeeze = spread;
+        this.grab = null;
+        events.push('resize');
+      }
+      this.mode = 'resize';
+      const r = spread / this.squeeze;
+      const dz = 1 + DECK_TUNING.resizeDeadZone;
+      return { mode: this.mode, scale: r > dz ? r / dz : r < 1 / dz ? r * dz : 1, events };
+    }
+    if (this.mode === 'resize' && both) return { mode: this.mode, events }; // a hand lost for a moment: hold still
+    this.squeeze = null;
     const mover: SideKey | null = both ? null : this.twoOk('a') && !f.b.pinched ? 'a' : this.twoOk('b') && !f.a.pinched ? 'b' : null;
     const keep = this.mode === 'move' && this.grab && mover === this.grab.hand;
 
@@ -111,7 +138,7 @@ export class DeckGestures {
       return { mode: this.mode, center, hand: mover, events };
     }
 
-    if (this.mode === 'move') events.push('still');
+    if (this.mode === 'move' || this.mode === 'resize') events.push('still');
     this.mode = 'still';
     this.grab = null;
     return { mode: this.mode, events };

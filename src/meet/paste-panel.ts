@@ -6,11 +6,12 @@
 
 import type { DeckInfo, Place } from './deck.ts';
 import { availableFonts, TEXT_SIZE } from './clip.ts';
+import type { TextAlign } from './clip.ts';
 
 export interface PasteActions {
   /** Takes the card out of the video if it shows this: new pasted content waits for Show. */
   hideIf(source: 'text' | 'picture'): void;
-  setText(patch: { text?: string; font?: string; size?: number }): void;
+  setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void;
   toggleText(): void;
   openPicture(blob: Blob, name: string): void;
   togglePicture(): void;
@@ -137,6 +138,16 @@ export function createTextSection(actions: PasteActions): TextSection {
   preview.hidden = true;
   const fit = el('p', 'note');
   fit.hidden = true;
+  // where the lines sit in the card, as Instagram captions: left, centre (the start) or right
+  const alignButtons = new Map<TextAlign, HTMLButtonElement>();
+  const aligns = el('div', 'row');
+  for (const [label, a] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
+    const b = button(label, 'small', () => actions.setText({ align: a }), `Align the text ${label.toLowerCase()}`);
+    alignButtons.set(a, b);
+    aligns.append(b);
+  }
+  const alignRow = el('div', 'field');
+  alignRow.append(el('span', undefined, 'Align'), aligns);
   const place = placeRow(actions);
   const main = button('Show in my video', 'main', () => {
     if (pending) send();
@@ -149,7 +160,7 @@ export function createTextSection(actions: PasteActions): TextSection {
   const who = el('span', 'file-name', 'Only you see the text until you show it.');
   const foot = el('div', 'file-row');
   foot.append(who, clear);
-  section.append(box, fontRow, sizeRow, preview, fit, place.row, main, foot);
+  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row, main, foot);
 
   let drawn: ImageBitmap | null = null;
   function drawPreview(pic: ImageBitmap | null): void {
@@ -189,6 +200,10 @@ export function createTextSection(actions: PasteActions): TextSection {
       if (focused !== size) size.value = String(t.size);
       sizeValue.textContent = String(t.size);
       drawPreview(t.picture);
+      for (const [a, b] of alignButtons) {
+        b.classList.toggle('on', t.align === a);
+        b.setAttribute('aria-pressed', String(t.align === a));
+      }
       const notes: string[] = [];
       if (t.fit === 'shrunk') notes.push(`Made smaller to fit the video (size ${t.sizeUsed}).`);
       if (t.fit === 'cut') notes.push('Too long to fit: only the start is shown. Show less text, or make it smaller.');

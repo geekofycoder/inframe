@@ -246,18 +246,15 @@ try {
   check('present: the slide reads the right way round in the sent video (the flow runs left to right)', d.index === 7 && flow.navy.n > 500 && flow.orange.n > 500 && flow.navy.x < flow.orange.x, `slide ${d.index}, navy ${flow.navy.n} at ${Math.round(flow.navy.x)}, orange ${flow.orange.n} at ${Math.round(flow.orange.x)}`);
   await shot('present-flow');
 
-  // ---- Entire mode: zoom to a chart, and back
+  // ---- Entire mode: the slide's small picture is back, with no chart buttons; zoom and back
   await p.keyboard.press('ArrowRight'); // round to the first slide
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('ArrowRight');
   d = await dbg();
-  check('present: a slide with a chart offers a button for it', d.index === 2 && d.charts.length === 1, JSON.stringify(d.charts));
-  await sr((r) => [...r.querySelectorAll('.chip')][1]?.click());
+  check('present: the Slides tab shows a small picture of the slide, and no chart buttons', d.index === 2 && (await sr((r) => r.querySelector('.thumb')?.offsetParent !== null && r.querySelectorAll('.chip').length === 0)));
+  await p.keyboard.press('+');
+  await p.keyboard.press('+');
   await p.waitForTimeout(800);
-  d = await dbg();
-  const chartCrop = d.crop;
-  // the chart is at 134.4, 364.8, 1008 x 259.2 on the slide; the zoom keeps a little room round it
-  check("present: the chart's button zooms the card to that chart (with a little room round it)", d.zoom > 1.1 && chartCrop.x <= 134.4 && chartCrop.x > 115 && chartCrop.y <= 364.8 && chartCrop.y > 345 && chartCrop.x + chartCrop.w >= 134.4 + 1008 && chartCrop.w < 1060 && Math.abs(d.card.w / d.card.h - chartCrop.w / chartCrop.h) < 0.02, JSON.stringify(chartCrop));
   await shot('present-chart');
   await p.keyboard.press('0');
   check('keys: 0 goes back to the whole slide', Math.abs((await dbg()).zoom - 1) < 0.001);
@@ -377,7 +374,16 @@ try {
   const size0 = (await dbg()).size;
   await play([K(0, 'open', 1.3, 0.5), K(0.4, 'open', 1.3, 0.5), K(0.7, 'open', 0.8, 0.5), K(1.2, 'open', 0.8, 0.5)], [], 1.3);
   await play([K(0, 'open', aspect / 2 - 0.15, 0.6), K(0.3, 'pinch', aspect / 2 - 0.15, 0.6), K(0.9, 'pinch', aspect / 2 - 0.15, 0.6), K(1.9, 'pinch', aspect / 2 - 0.3, 0.6)], [K(0, 'open', aspect / 2 + 0.15, 0.6), K(0.3, 'pinch', aspect / 2 + 0.15, 0.6), K(0.9, 'pinch', aspect / 2 + 0.15, 0.6), K(1.9, 'pinch', aspect / 2 + 0.3, 0.6)], 2.1);
-  check('hands: a swipe does not change the slide, and pinching both hands does not resize it (the hands only move it)', (await dbg()).index === i0 && (await dbg()).size === size0);
+  check('hands: a swipe does not change the slide, and pinching both hands and spreading them makes the card bigger', (await dbg()).index === i0 && (await dbg()).size > size0 + 0.1, `${size0} -> ${(await dbg()).size}`);
+  // "Lock my gestures": the hands do nothing until unlocked
+  await clickText('Lock my gestures');
+  const lockedAt = mid((await dbg()).card);
+  await play([K(0, 'two', TX, 0.55), K(0.6, 'two', TX, 0.55), K(1.6, 'two', TX + 0.3, 0.45), K(2.2, 'two', TX + 0.3, 0.45)], [], 2.4);
+  await p.waitForTimeout(400);
+  const lockedEnd = mid((await dbg()).card);
+  check('lock: with "Lock my gestures" on, two fingers do not move the card, and the panel says so', (await debug()).locked === true && Math.abs(lockedEnd.x - lockedAt.x) < 4 && Math.abs(lockedEnd.y - lockedAt.y) < 4 && (await status()) === 'Gestures locked', `${await status()}; moved ${Math.round(lockedEnd.x - lockedAt.x)}`);
+  await clickText('Unlock my gestures');
+  check('lock: "Unlock my gestures" gives the hands back', (await debug()).locked === false && (await sr((r) => r.querySelector('.lock').textContent)) === 'Lock my gestures');
 
   // ---- the mouse on the preview: drag to place, scroll to resize
   await clickText('Centre');
@@ -446,6 +452,16 @@ try {
   await p.waitForTimeout(900);
   const tcard3 = (await dbg()).card;
   check(`text: another font (${mono}) changes the writing in the video`, (await debug()).text.font === mono && (Math.abs(tcard3.w - tcard2.w) > 10 || Math.abs(tcard3.h - tcard2.h) > 10), `${tcard2.w.toFixed(0)}x${tcard2.h.toFixed(0)} -> ${tcard3.w.toFixed(0)}x${tcard3.h.toFixed(0)}`);
+  const inkAt = async () => { const c = (await dbg()).card; const g = await region(c, ink); return (g.ink.x - c.x) / c.w; };
+  check('text: it starts centred in the card', (await debug()).text.align === 'centre' && Math.abs((await inkAt()) - 0.5) < 0.08, (await inkAt()).toFixed(2));
+  await sr((r) => r.querySelector('[aria-label="Align the text left"]').click());
+  await p.waitForTimeout(700);
+  const leftX = await inkAt();
+  await sr((r) => r.querySelector('[aria-label="Align the text right"]').click());
+  await p.waitForTimeout(700);
+  const rightX = await inkAt();
+  check('text: Align Left and Right move the lines to that side of the card in the video (not mirrored)', leftX < 0.47 && rightX > 0.53, `${leftX.toFixed(2)} / ${rightX.toFixed(2)}`);
+  await sr((r) => r.querySelector('[aria-label="Align the text centre"]').click());
   await sr((r) => r.querySelector('.panel').focus());
   await p.keyboard.press('ArrowDown');
   check('text: with the panel focused (not the box), ↓ makes the text smaller', (await debug()).text.size === 74, String((await debug()).text.size));

@@ -1,5 +1,5 @@
-// Offline checks of the hands: what the pose reading sees, and what the hands do to the presentation card (they move it, and
-// nothing else). Driven by scripted hands at the rates a camera gives, including Meet's slower ones with dropouts. No browser
+// Offline checks of the hands: what the pose reading sees, and what the hands do to the presentation card (two fingers move
+// it, both hands pinched resize it, nothing else). Driven by scripted hands at the rates a camera gives, including Meet's slower ones with dropouts. No browser
 // or camera. Run: npm test
 //
 // The hands are built by src/hands/synthetic.ts, so a check that a pose is recognised proves the code does what the thresholds
@@ -68,6 +68,7 @@ function run(script: Script, seconds: number, card: Card): { card: Card; modes: 
   const modes: string[] = [];
   const events: string[] = [];
   let nextResult = 0;
+  let base = card.size;
   for (let t = 0; t <= seconds + 1e-9; t += 1 / 60) {
     const ms = 1_000_000 + t * 1000;
     if (t >= nextResult) {
@@ -83,6 +84,8 @@ function run(script: Script, seconds: number, card: Card): { card: Card; modes: 
     rig.tick(ms);
     const h = g.update(rig.frame(ms), card);
     if (h.center) card = { ...card, center: h.center };
+    if (h.events.includes('resize')) base = card.size;
+    if (h.scale !== undefined) card = { ...card, size: base * h.scale };
     if (modes[modes.length - 1] !== h.mode) modes.push(h.mode);
     events.push(...h.events);
   }
@@ -122,7 +125,16 @@ const openGesture = {
 const hiddenCard: Card = { ...shown(), visible: false };
 check('not any more: pinching with both hands and pulling apart does not open the card', still(run(openGesture, 2.4, hiddenCard), hiddenCard));
 const showingCard = shown(0.7, 0.5, 0.5);
-check('not any more: both hands pinched and spread do not resize it', still(run(openGesture, 2.4, showingCard), showingCard));
+const grown = run(openGesture, 2.4, showingCard);
+check('resize: both hands pinched and spread apart make the card bigger (and do not move it)', grown.events.includes('resize') && grown.card.size > 1.5 && grown.card.center.x === 0.7, `${grown.modes.join('>')} size ${grown.card.size.toFixed(2)}`);
+const closer = { left: [{ t: 0, pose: 'pinch', at: L(MID - 0.3) }, { t: 0.5, pose: 'pinch', at: L(MID - 0.3) }, { t: 1.5, pose: 'pinch', at: L(MID - 0.1) }, { t: 2.2, pose: 'pinch', at: L(MID - 0.1) }], right: [{ t: 0, pose: 'pinch', at: L(MID + 0.3) }, { t: 0.5, pose: 'pinch', at: L(MID + 0.3) }, { t: 1.5, pose: 'pinch', at: L(MID + 0.1) }, { t: 2.2, pose: 'pinch', at: L(MID + 0.1) }] } as Script;
+const shrunk = run(closer, 2.4, showingCard);
+check('resize: bringing the pinched hands together makes it smaller', shrunk.card.size < 0.3, `size ${shrunk.card.size.toFixed(2)}`);
+const wobble = { left: [{ t: 0, pose: 'pinch', at: L(MID - 0.3) }, { t: 0.5, pose: 'pinch', at: L(MID - 0.3) }, { t: 1.0, pose: 'pinch', at: L(MID - 0.32) }, { t: 1.5, pose: 'pinch', at: L(MID - 0.29) }, { t: 2.2, pose: 'pinch', at: L(MID - 0.31) }], right: [{ t: 0, pose: 'pinch', at: L(MID + 0.3) }, { t: 0.5, pose: 'pinch', at: L(MID + 0.3) }, { t: 1.0, pose: 'pinch', at: L(MID + 0.31) }, { t: 1.5, pose: 'pinch', at: L(MID + 0.28) }, { t: 2.2, pose: 'pinch', at: L(MID + 0.3) }] } as Script;
+const steady = run(wobble, 2.4, showingCard);
+check('resize: a small wobble of the pinched hands (a few percent) leaves the size exactly as it was', steady.events.includes('resize') && steady.card.size === 0.5, `size ${steady.card.size}`);
+const slow = run({ ...closer, rate: 10 }, 2.4, showingCard);
+check('resize: at 10 readings a second it still follows the hands', slow.card.size < 0.3, `size ${slow.card.size.toFixed(2)}`);
 const curled = { left: [{ t: 0, pose: 'pinch-curled', at: L(1.2) }, { t: 0.6, pose: 'pinch-curled', at: L(1.2) }, { t: 1.6, pose: 'pinch', at: L(1.2) }, { t: 2.2, pose: 'pinch-curled', at: L(1.2) }], right: [] } as Script;
 check('not any more: one hand pinching and opening does not resize it', still(run(curled, 2.4, showingCard), showingCard));
 const swipe = { left: [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.7, pose: 'open', at: L(0.8) }, { t: 1.3, pose: 'open', at: L(0.8) }], right: [] } as Script;

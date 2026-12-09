@@ -49,7 +49,7 @@ export function renderInstructions(root: HTMLElement): void {
         <p>The panel has two modes.</p>
         <dl>
           <dt>Entire presentation</dt>
-          <dd>Whole slides. You can still zoom in with the Zoom slider or + and −, or press a chart's name to fill the card with that chart.</dd>
+          <dd>Whole slides. You can still zoom in: drag the box on the small picture of the slide, or scroll on it.</dd>
           <dt>Specific part</dt>
           <dd>Snapshots: parts of slides you have boxed. Press Take a snapshot, drag a box round the part you want on the large picture of the slide, then Present this part (or Save for later). Prepare a few before the meeting, then step through them; or take one on the spot when something comes up. Snapshots are remembered for the file in this browser.</dd>
         </dl>
@@ -72,7 +72,8 @@ export function renderInstructions(root: HTMLElement): void {
         <ul>
           <li>Keys work when you have clicked on the panel (a "Keys on" badge shows in its title bar), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
           <li>The mouse: drag the slide on the What others see picture to put it anywhere, and scroll on it to resize it. Left, Centre and Right put it at a side.</li>
-          <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture. Lower the fingers to let go. That is all the hands do.</li>
+          <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture. Lower the fingers to let go. Pinch with both hands and spread them apart to make the card bigger, or bring them together to make it smaller (with text, the text gets bigger or smaller).</li>
+          <li>Lock my gestures, on the panel (or L), stops your hands moving or resizing the card, so talking with your hands never shifts it. Press Unlock my gestures to use them again.</li>
         </ul>
       </section>
 

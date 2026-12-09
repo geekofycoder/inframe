@@ -98,7 +98,9 @@ export function cleanText(text: string): { text: string; cut: boolean } {
  * Draws the words on a white card. `size` is pixels on a 720 video; `aspect` is the video's width over its height.
  * Returns null for empty text.
  */
-export function renderText(raw: string, family: string, size: number, aspect: number): TextPicture | null {
+export type TextAlign = 'left' | 'centre' | 'right';
+
+export function renderText(raw: string, family: string, size: number, aspect: number, align: TextAlign = 'centre'): TextPicture | null {
   const { text, cut: tooLong } = cleanText(raw);
   if (!text.trim()) return null;
   const probe = new OffscreenCanvas(8, 8).getContext('2d')!;
@@ -141,8 +143,10 @@ export function renderText(raw: string, family: string, size: number, aspect: nu
   ctx.fillStyle = TEXT_INK;
   ctx.font = fontOf(family, fontPx);
   ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  lines.forEach((line, i) => ctx.fillText(line, PAD_X * fontPx, (PAD_Y + LINE * (i + 0.5)) * fontPx));
+  // each line placed in the card as chosen (as Instagram captions are): from the left edge, about the middle, or to the right edge
+  ctx.textAlign = align === 'centre' ? 'center' : align;
+  const x = align === 'left' ? PAD_X * fontPx : align === 'right' ? cw - PAD_X * fontPx : cw / 2;
+  lines.forEach((line, i) => ctx.fillText(line, x, (PAD_Y + LINE * (i + 0.5)) * fontPx));
   return { level: { bitmap: canvas.transferToImageBitmap(), scale: 1 }, width: cw, height: ch, heightShare: ch / PX, sizeUsed: Math.round(used), fit };
 }
 

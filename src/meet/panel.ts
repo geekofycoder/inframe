@@ -23,12 +23,16 @@ export interface PanelInfo {
   state: 'busy' | 'warn' | 'live' | 'error';
   status: string;
   hint: string;
+  /** "Lock my gestures" is on: the hands do nothing. */
+  locked: boolean;
   deck: DeckInfo;
 }
 
 export interface PanelActions extends DeckActions, PasteActions {
   /** The × in the title bar. */
   close(): void;
+  /** "Lock my gestures" / "Unlock my gestures" (and the L key). */
+  toggleLock(): void;
   /** Scrolling on the card in the preview: the text's size while text is shown, else the card's size. */
   resizeShown(factor: number): void;
 }
@@ -197,7 +201,12 @@ export function createPanel(actions: PanelActions): Panel {
 
   const foot = el('p', 'foot', `Click the panel, then: ${/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V'} paste text or a picture · ← → slide · ↑ ↓ size · + − zoom · P show or hide · S snapshot · E Entire or Specific. Hold up two fingers and move your hand to move the card in your video. Your own Meet preview is a mirror; others see the writing the right way round.`);
   const body = el('div', 'body');
-  body.append(tabList, hint, deck.section, text.section, picture.section, previewBlock, foot);
+  // lock the hands while presenting, so talking with your hands never moves or resizes the card; unlock to use them again
+  const lock = el('button', 'small wide lock', 'Lock my gestures');
+  lock.type = 'button';
+  lock.title = 'Stops your hands moving or resizing the card (L). Press again to use them.';
+  lock.addEventListener('click', () => actions.toggleLock());
+  body.append(tabList, hint, deck.section, text.section, picture.section, lock, previewBlock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -218,7 +227,9 @@ export function createPanel(actions: PanelActions): Panel {
       return;
     }
     if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
-    const used = tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : picture.onKey(e);
+    const lockKey = (e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (lockKey) actions.toggleLock();
+    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : picture.onKey(e));
     if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
@@ -390,6 +401,10 @@ export function createPanel(actions: PanelActions): Panel {
       deck.update(info.deck);
       text.update(info.deck);
       picture.update(info.deck);
+      lock.textContent = info.locked ? 'Unlock my gestures' : 'Lock my gestures';
+      lock.setAttribute('aria-pressed', String(info.locked));
+      lock.classList.toggle('on', info.locked);
+      lock.hidden = !info.deck.visible && !info.locked; // only while something is in the video (the panel stays short)
       for (const [k, { button }] of tabs) button.classList.toggle('live', info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
       previewBlock.hidden = !info.deck.visible;

@@ -28,9 +28,8 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Entire presentation, or a specific part
 
-- **Entire presentation**: whole slides; ‹ › change slide. You can zoom in with the Zoom slider or + −, or press a chart's
-  name to fill the card with that chart. (The panel shows no copy of the slide: you have the file, and **What others see**
-  shows what is in the video.)
+- **Entire presentation**: whole slides; ‹ › change slide. You can zoom in: drag the box on the small picture of the slide,
+  scroll on it, or use the Zoom slider.
 - **Specific part**: snapshots. **Take a snapshot** opens the slide large over Meet (only you see it); drag a box round the part
   you want (drag inside the box to move it), then **Present this part** (shown at once) or **Save for later**. The snapshots sit
   in a strip; click one to show it, × to delete it. Prepare them before the meeting, or take one on the spot. They are remembered
@@ -63,9 +62,11 @@ The panel has three tabs: **Slides**, **Text** and **Picture**. One thing is in 
   Picture tab + − 0 zoom it. Typing in the text box only types. In the picker: ← → slide, Enter present, Escape cancel.
 - **Mouse**: drag the card on **What others see** to put it anywhere; scroll on it to resize it. **Left / Centre / Right** put it
   at a side (as you see yourself). The Size slider sets its height.
-- **Hand**: hold up two fingers (index and middle) and move your hand; the card (slide, text or picture) follows, as far as your hand goes. Lower the
-  fingers to let go. That is all the hands do (the earlier hand gestures for opening, resizing and swiping were removed at the
-  user's request). The hand model is only run while a slide is showing.
+- **Hands**: hold up two fingers (index and middle) and move your hand; the card (slide, text or picture) follows, as far as
+  your hand goes. Lower the fingers to let go. Pinch with both hands and spread them to make the card bigger, or bring them
+  together to make it smaller (text: the text's size); a small wobble is ignored. **Lock my gestures** (or L) stops the hands
+  doing anything, so talking with your hands never moves the card; **Unlock my gestures** gives them back. The hand model is
+  only run while something is showing and the gestures are unlocked.
 
 ## What a slide shows
 
@@ -115,8 +116,8 @@ npm run deploy         # build, then publish dist/ to GitHub Pages
 ## What was tested
 
 `npm test`: the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
-flickers and a third of a second without the pose, letting go when the fingers drop), and that the removed gestures (two-hand open,
-both-hands resize, one-hand resize, swipe) do nothing; the bookmark's text (valid, small enough, Meet loader, a note elsewhere, no
+flickers and a third of a second without the pose, letting go when the fingers drop), both hands pinched resizing it (bigger, smaller, at 10
+readings a second, a small wobble ignored), and that the removed gestures (two-hand open, one-hand resize, swipe) do nothing; the bookmark's text (valid, small enough, Meet loader, a note elsewhere, no
 `eval` or `innerHTML`); reading Excel (formats and colours, theme tints, widths, the sample end to end, charts with and without saved
 numbers, hand-made workbooks, files that are not workbooks) and PowerPoint (the sample deck: slide order and the hidden slide, a title
 with no position of its own taking the master's position and title style, bullets and sizes by level, KPI tiles, charts and their
@@ -126,13 +127,13 @@ text settings at PowerPoint's 18 pt; a dark colour map; telling .pptx from .xlsx
 `npm run test:browser`: the page and its bookmark; the bookmark's note on an ordinary site; that the private test deck is not in the
 build; that `meet.js` has nothing Meet's rules refuse; and on the Meet stand-in: the panel (drag, fold, edges, keys on the title bar,
 position after a reload), the camera stand-in and MediaPipe on the page's thread, the sample deck in the sent video (its shape, the
-right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), zooming to a chart, a snapshot drawn in the picker and
+right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
 modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
 running), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
-the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), the two-finger move (and that a swipe and a pinch change nothing), dragging and
+the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and
 scrolling on the preview, a wrong file refused, an Excel file, a dropped file, the cost per frame, hiding, and no security-policy
 complaints.
 

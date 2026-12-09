@@ -20,7 +20,7 @@ import { OfficeError, readOfficeFile } from '../sheet/open.ts';
 import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
 import type { Rect, Slide } from '../sheet/types.ts';
 import { decodePicture, PictureError, renderText, TEXT_SIZE } from './clip.ts';
-import type { Level, TextPicture } from './clip.ts';
+import type { Level, TextAlign, TextPicture } from './clip.ts';
 
 export type Place = 'left' | 'centre' | 'right';
 export type Mode = 'entire' | 'specific';
@@ -30,6 +30,8 @@ export type Source = 'slides' | 'text' | 'picture';
 export interface TextInfo {
   text: string;
   font: string;
+  /** Where each line sits in the card. */
+  align: TextAlign;
   /** The size asked for (pixels on a 720 video), and the one used (smaller when it had to shrink to fit). */
   size: number;
   sizeUsed: number;
@@ -160,6 +162,7 @@ export class Deck {
   private textValue = '';
   private textFont = 'Arial';
   private textSize = TEXT_SIZE.initial;
+  private textAlign: TextAlign = 'centre';
   private textPic: TextPicture | null = null;
   /** The video shape the text was laid out for (its lines wrap at a share of the video's width). */
   private textAspect = 16 / 9;
@@ -355,17 +358,18 @@ export class Deck {
   // ------------------------------------------------------------------ pasted text and pictures
 
   /** New words, font or size for the text card. Drawn now (the panel waits for a pause in typing before sending words). */
-  setText(patch: { text?: string; font?: string; size?: number }): void {
+  setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void {
     if (this.disposed) return;
     if (patch.text !== undefined) this.textValue = patch.text;
     if (patch.font) this.textFont = patch.font;
+    if (patch.align) this.textAlign = patch.align;
     if (patch.size !== undefined && Number.isFinite(patch.size)) this.textSize = Math.round(Math.max(TEXT_SIZE.min, Math.min(TEXT_SIZE.max, patch.size)));
     this.drawText();
     this.onChange();
   }
 
   private drawText(): void {
-    const next = renderText(this.textValue, this.textFont, this.textSize, this.aspect);
+    const next = renderText(this.textValue, this.textFont, this.textSize, this.aspect, this.textAlign);
     const old = this.textPic;
     this.textPic = next;
     this.textAspect = this.aspect;
@@ -425,6 +429,25 @@ export class Deck {
     if (!p) return;
     p.target = { x: 0, y: 0, w: p.width, h: p.height };
     this.onChange();
+  }
+
+  private resizeBase: { size: number; text: number } | null = null;
+
+  /** Both hands took hold to resize: sizes are measured from now. */
+  beginResize(): void {
+    this.resizeBase = { size: this.size, text: this.textSize };
+  }
+
+  /** The hands' resize: `scale` times the size when they took hold (the text's size while text is shown). */
+  resizeFromGrab(scale: number): void {
+    if (!this.resizeBase) this.beginResize();
+    const base = this.resizeBase!;
+    if (this.visible && this.source === 'text') {
+      const n = Math.round(Math.max(TEXT_SIZE.min, Math.min(TEXT_SIZE.max, base.text * scale)));
+      if (n !== this.textSize) this.setText({ size: n });
+    } else {
+      this.setSize(base.size * scale, false);
+    }
   }
 
   /** Bigger or smaller: the text's size while text is shown, else the card's size. */
@@ -708,6 +731,7 @@ export class Deck {
       text: {
         text: this.textValue,
         font: this.textFont,
+        align: this.textAlign,
         size: this.textSize,
         sizeUsed: this.textPic?.sizeUsed ?? this.textSize,
         fit: this.textPic?.fit ?? 'ok',

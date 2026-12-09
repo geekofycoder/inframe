@@ -80,8 +80,13 @@ import type { Panel, PanelInfo } from './panel.ts';
     let lastDetect = 0;
     let handsAt = 0;
     let closed = false;
+    /** "Lock my gestures": the hands do nothing (and are not looked for) until unlocked. */
+    let locked = false;
 
     function applyHands(h: DeckHands): void {
+      if (locked) return;
+      if (h.events.includes('resize')) deck.beginResize();
+      if (h.scale !== undefined) deck.resizeFromGrab(h.scale);
       if (h.mode !== handMode) {
         handMode = h.mode;
         refresh(); // the panel says when the hands are moving it, so a gesture that was not recognised can be told apart
@@ -104,7 +109,7 @@ import type { Panel, PanelInfo } from './panel.ts';
 
     /** A small copy of the frame goes to the hand model, a few times a second (more while hands are in view), one at a time. */
     function maybeDetect(p: Pipeline, frame: VideoFrame, now: number): void {
-      if (!deck.visible || !model.ready || detecting || p !== camera.newest()) return; // the hands only matter while a slide is showing
+      if (locked || !deck.visible || !model.ready || detecting || p !== camera.newest()) return; // the hands only matter while a slide is showing
       if (now - lastDetect < (now - handsAt < 1500 ? 66 : 200)) return;
       detecting = true;
       lastDetect = now;
@@ -218,6 +223,12 @@ import type { Panel, PanelInfo } from './panel.ts';
       fullPicture: (i) => deck.fullPicture(i),
       smallPicture: (i) => deck.smallPicture(i),
       close: () => close(),
+      toggleLock: () => {
+        locked = !locked;
+        hands.reset();
+        handMode = 'off';
+        refresh();
+      },
     });
 
     function info(): PanelInfo {
@@ -234,11 +245,11 @@ import type { Panel, PanelInfo } from './panel.ts';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
       } else if (deck.visible) {
         const d = deck.info();
-        status = handMode === 'move' ? 'Moving it' : d.shown === 'text' ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
+        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : d.shown === 'text' ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready') status = 'Presenting (hands loading…)';
       }
-      return { state: stateName, status, hint, deck: deck.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info() };
     }
     function refresh(): void {
       if (!closed) panel.update(info());
@@ -269,13 +280,14 @@ import type { Panel, PanelInfo } from './panel.ts';
           model: model.state,
           delegate: model.delegate,
           hands: handMode,
+          locked,
           keys: panel.keysActive(),
           deck: {
             state: d.state, error: d.error, file: d.file, kind: d.kind, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, mode: d.mode,
             crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, skipped: d.skipped.map((k) => k.name),
             snapshots: d.snapshots, snapshot: d.snapshot, shown: d.shown,
           },
-          text: { chars: d.text.text.length, font: d.text.font, size: d.text.size, sizeUsed: d.text.sizeUsed, fit: d.text.fit, ready: d.text.ready },
+          text: { chars: d.text.text.length, font: d.text.font, align: d.text.align, size: d.text.size, sizeUsed: d.text.sizeUsed, fit: d.text.fit, ready: d.text.ready },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },
