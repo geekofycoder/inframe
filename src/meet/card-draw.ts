@@ -1,5 +1,5 @@
 // What every card in the video shares: the white rounded card with a soft shadow, the picture in it, and keeping the card
-// inside the frame. Used by the main card (deck.ts) and the caption (caption.ts).
+// inside the frame. Used by the main card (deck.ts) and the text card (text-card.ts).
 
 import type { Rect } from '../sheet/types.ts';
 import type { Level } from './clip.ts';

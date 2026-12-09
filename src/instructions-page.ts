@@ -57,14 +57,12 @@ export function renderInstructions(root: HTMLElement): void {
 
       <section class="block">
         <h2>Text and pictures</h2>
-        <p>Besides slides, the panel has a Text tab, a Picture tab and a Caption tab. The main card shows one thing at a time: whatever you last pressed Show in my video for. A caption can sit beside it. The cards stay where you put them, and a dot on a tab marks what is showing.</p>
+        <p>Besides slides, the panel has a Text tab and a Picture tab. The main card shows the slide or the picture: whatever you last pressed Show in my video for. Text is its own card, beside it or alone. The cards stay where you put them, and a dot on a tab marks what is showing.</p>
         <dl>
           <dt>Text</dt>
-          <dd>Paste or type text in the box, choose a font and a size, then press Show in my video. It appears on a white card with dark writing, and changes as you change it. Long text is made smaller to fit the video. Only plain text is kept: bold, colours and bullets are dropped, line breaks are kept.</dd>
+          <dd>Paste or type text in the box, choose a font, a size and an alignment, then press Show in my video. It appears on its own white card with dark writing, at the bottom in the middle at first (Left, Centre, Right and Top, Middle, Bottom move it), and changes as you change it. Long text is made smaller to fit the video. Only plain text is kept: bold, colours and bullets are dropped, line breaks are kept.</dd>
           <dt>Picture</dt>
           <dd>Copy a screenshot (on a Mac ⌘⌃⇧4, on Windows Windows key+Shift+S) or any picture, click the panel and paste (⌘V or Ctrl+V), or drop a picture on it. Press Show in my video. You can zoom into part of it, as with slides. PNG, JPEG, WebP and GIF work; iPhone HEIC photos and SVG drawings do not.</dd>
-          <dt>Caption</dt>
-          <dd>A second, small text card beside the slide, picture or text: type it in the Caption tab, choose its font, size and alignment, and press Show caption. It starts at the bottom in the middle; Left, Centre, Right and Top, Middle, Bottom move it, and you can drag it or move it with your hand.</dd>
         </dl>
         <p>A paste anywhere on the panel goes to Text when you copied words, and to Picture when you copied a picture. It is never shown until you press Show, as a clipboard can hold something private: if that tab is in your video when you paste, the card leaves the video until you press Show again. Typing in the text box changes the video as you type. Nothing you paste is saved: closing with × or reloading Meet clears it. A paste into Meet's chat is left alone.</p>
       </section>
@@ -74,7 +72,7 @@ export function renderInstructions(root: HTMLElement): void {
         <ul>
           <li>Keys work when you have clicked on the panel (a "Keys on" badge shows in its title bar), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
           <li>The mouse: drag the slide on the What others see picture to put it anywhere, and scroll on it to resize it. Left, Centre and Right put it at a side.</li>
-          <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture; with a caption in the video too, your hand takes the card nearest it. Lower the fingers to let go. Pinch with both hands and spread them apart to make the card bigger, or bring them together to make it smaller (with text, the text gets bigger or smaller).</li>
+          <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture; with text in the video too, your hand takes the card nearest it. Lower the fingers to let go. Pinch with both hands and spread them apart to make the card bigger, or bring them together to make it smaller (with text, the text gets bigger or smaller).</li>
           <li>Lock my gestures, on the panel (or L), stops your hands moving or resizing the card, so talking with your hands never shifts it. Press Unlock my gestures to use them again.</li>
         </ul>
       </section>

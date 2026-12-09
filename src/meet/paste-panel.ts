@@ -1,20 +1,18 @@
-// The Text, Caption and Picture tabs of the Meet panel. Caption is the Text tab again, for the second, small text card
-// (caption.ts), with Top, Middle and Bottom as well as Left, Centre and Right. Text: a box to paste or type into, a font, a size, a small preview of the card.
+// The Text and Picture tabs of the Meet panel. Text drives its own card (text-card.ts), beside the slide or picture, placed
+// with Left, Centre and Right and Top, Middle and Bottom. Text: a box to paste or type into, a font, a size, a small preview of the card.
 // Picture: paste a screenshot or a copied image (or drop or choose one), a thumbnail with a box round the part in the video
 // (drag it, scroll to zoom), the zoom and the card's size. Both: place the card, show it or hide it. A paste only fills the tab;
 // "Show in my video" puts it in the video, as a clipboard can hold something private. Built with the DOM's own calls (Meet
 // requires Trusted Types). Pastes and drops reach these through panel.ts, which listens on the panel only.
 
-import type { DeckInfo, Place, TextInfo } from './deck.ts';
-import type { VPlace } from './caption.ts';
+import type { DeckInfo, Place } from './deck.ts';
+import type { TextInfo, VPlace } from './text-card.ts';
 import { availableFonts, TEXT_SIZE } from './clip.ts';
 import type { TextAlign } from './clip.ts';
 
 export interface PasteActions {
   /** Takes the card out of the video if it shows this: new pasted content waits for Show. */
-  hideIf(source: 'text' | 'picture'): void;
-  setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void;
-  toggleText(): void;
+  hideIf(source: 'picture'): void;
   openPicture(blob: Blob, name: string): void;
   togglePicture(): void;
   pictureZoomTo(z: number): void;
@@ -25,14 +23,14 @@ export interface PasteActions {
   place(p: Place): void;
 }
 
-/** What a text card's tab can do: the main card's Text tab, or the Caption tab. */
+/** What the Text tab can do to the text card. */
 export interface TextCardActions {
   setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void;
   toggle(): void;
   /** Takes this text out of the video if it is in it (a paste into its box waits for Show). */
   hideIf(): void;
   place(p: Place): void;
-  vplace?(v: VPlace): void;
+  vplace(v: VPlace): void;
 }
 
 /** What a text tab shows: its words and settings, whether they are in the video, and where the card is pinned. */
@@ -40,7 +38,7 @@ export interface TextView {
   text: TextInfo;
   on: boolean;
   place: Place | null;
-  vplace?: VPlace | null;
+  vplace: VPlace | null;
 }
 
 export interface TabSection {
@@ -108,14 +106,12 @@ export interface TextSection {
   box: HTMLTextAreaElement;
 }
 
-/** The Text tab, or with `caption` the Caption tab (a shorter box, and Top, Middle and Bottom). */
-export function createTextSection(actions: TextCardActions, caption = false): TextSection {
+export function createTextSection(actions: TextCardActions): TextSection {
   const section = el('div', 'deck');
   const box = el('textarea', 'text-box');
-  box.rows = caption ? 2 : 4;
-  box.placeholder = caption ? 'Type a caption, such as: Revenue up 12% this quarter' : `Paste (${PASTE_KEY}) or type text here`;
-  box.setAttribute('aria-label', caption ? 'Caption to show in your video' : 'Text to show in your video');
-  if (caption) box.classList.add('short');
+  box.rows = 3;
+  box.placeholder = `Paste (${PASTE_KEY}) or type text here`;
+  box.setAttribute('aria-label', 'Text to show in your video');
   box.spellcheck = true;
   let pending = 0;
   const send = (): void => {
@@ -176,9 +172,9 @@ export function createTextSection(actions: TextCardActions, caption = false): Te
   const alignRow = el('div', 'field');
   alignRow.append(el('span', undefined, 'Align'), aligns);
   const place = placeRow<Place>((p) => actions.place(p));
-  const vplace = placeRow<VPlace>((v) => actions.vplace?.(v), [['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom']], '');
+  const vplace = placeRow<VPlace>((v) => actions.vplace(v), [['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom']], '');
   vplace.row.querySelector('span')!.setAttribute('aria-hidden', 'true');
-  const main = button(caption ? 'Show caption' : 'Show in my video', 'main', () => {
+  const main = button('Show in my video', 'main', () => {
     if (pending) send();
     actions.toggle();
   });
@@ -186,13 +182,10 @@ export function createTextSection(actions: TextCardActions, caption = false): Te
     box.value = '';
     send();
   });
-  const thing = caption ? 'caption' : 'text';
-  const who = el('span', 'file-name', `Only you see the ${thing} until you show it.`);
+  const who = el('span', 'file-name', 'Only you see the text until you show it.');
   const foot = el('div', 'file-row');
   foot.append(who, clear);
-  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row);
-  if (caption) section.append(vplace.row);
-  section.append(main, foot);
+  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row, vplace.row, main, foot);
 
   let drawn: ImageBitmap | null = null;
   function drawPreview(pic: ImageBitmap | null): void {
@@ -242,12 +235,12 @@ export function createTextSection(actions: TextCardActions, caption = false): Te
       fit.textContent = notes.join(' ');
       fit.hidden = !notes.length;
       place.update(view.place);
-      vplace.update(view.vplace ?? null);
+      vplace.update(view.vplace);
       const on = view.on;
-      main.textContent = caption ? (on ? 'Hide caption' : 'Show caption') : on ? 'Hide from my video' : 'Show in my video';
+      main.textContent = on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));
       main.disabled = !t.ready && !on;
-      who.textContent = on ? `Everyone in the call sees this ${thing}.` : `Only you see the ${thing} until you show it.`;
+      who.textContent = on ? 'Everyone in the call sees this text.' : 'Only you see the text until you show it.';
     },
     onKey(e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return false;

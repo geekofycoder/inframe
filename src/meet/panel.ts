@@ -6,8 +6,8 @@
 // the title bar shows when they do. Drag the title bar to move the panel (the arrow keys on it move it too); click it to fold.
 // The × at its right closes the tool (main.ts lets everything go); the bookmark opens a fresh one.
 //
-// Four tabs: Slides (deck-panel.ts), Text, Picture and Caption (paste-panel.ts). The main card shows one of Slides, Text and
-// Picture at a time; the caption is a second card that can show beside it. A dot on a tab marks what is in the video. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
+// Three tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts). The main card shows the slides or the picture (the last
+// shown); the text is its own card, which can show beside it. A dot on a tab marks what is in the video. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
 // words, else to Picture when it has a picture; a dropped picture goes to Picture, a dropped .pptx or .xlsx to Slides. Pasted
 // or dropped text or pictures are never shown until Show: if that tab is in the video, the card is taken out first.
 
@@ -17,7 +17,7 @@ import type { DeckActions } from './deck-panel.ts';
 import type { DeckInfo, Source } from './deck.ts';
 import { createPictureSection, createTextSection } from './paste-panel.ts';
 import type { PasteActions, TextCardActions } from './paste-panel.ts';
-import type { CaptionInfo } from './caption.ts';
+import type { TextCardInfo } from './text-card.ts';
 import { looksLikePicture } from './clip.ts';
 
 export interface PanelInfo {
@@ -27,11 +27,11 @@ export interface PanelInfo {
   /** "Lock my gestures" is on: the hands do nothing. */
   locked: boolean;
   deck: DeckInfo;
-  caption: CaptionInfo;
+  text: TextCardInfo;
 }
 
-/** The Caption tab's card: its text controls, and the preview's drag and scroll. */
-export interface CaptionActions extends TextCardActions {
+/** The text card: the Text tab's controls, and the preview's drag and scroll. */
+export interface TextActions extends TextCardActions {
   dragBy(dxShare: number, dyShare: number): void;
   resizeShown(factor: number): void;
 }
@@ -41,10 +41,8 @@ export interface PanelActions extends DeckActions, PasteActions {
   close(): void;
   /** "Lock my gestures" / "Unlock my gestures" (and the L key). */
   toggleLock(): void;
-  /** Scrolling on the card in the preview: the text's size while text is shown, else the card's size. */
-  resizeShown(factor: number): void;
-  /** The caption: a second, small text card. */
-  caption: CaptionActions;
+  /** The text card (its own card, beside the slide or picture). */
+  text: TextActions;
 }
 
 export interface Panel {
@@ -112,17 +110,16 @@ export function createPanel(actions: PanelActions): Panel {
   const hint = el('p', 'hint');
   hint.hidden = true;
   const deck = createDeckSection(actions, root);
-  const text = createTextSection({ setText: (patch) => actions.setText(patch), toggle: () => actions.toggleText(), hideIf: () => actions.hideIf('text'), place: (p) => actions.place(p) });
+  const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
-  const captionTab = createTextSection(actions.caption, true);
 
   // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
   const tabList = el('div', 'tabs');
   tabList.setAttribute('role', 'tablist');
-  type Tab = Source | 'caption';
+  type Tab = Source | 'text';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement }>();
   let tab: Tab = 'slides';
-  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section], ['Caption', 'caption', captionTab.section]] as const) {
+  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -161,10 +158,10 @@ export function createPanel(actions: PanelActions): Panel {
   previewBlock.append(previewToggle, preview);
 
   // the card can be dragged on the preview, and resized by scrolling on it; the preview is not mirrored, so it moves the way the mouse does
-  // (the caption is drawn on top, so it is the one under the mouse where they overlap)
+  // (the text is drawn on top, so it is the one under the mouse where they overlap)
   let deckNow: DeckInfo | null = null;
-  let captionNow: CaptionInfo | null = null;
-  const overCard = (e: PointerEvent | WheelEvent): 'caption' | 'deck' | null => {
+  let textNow: TextCardInfo | null = null;
+  const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | null => {
     const b = preview.getBoundingClientRect();
     const hit = (c: { x: number; y: number; w: number; h: number } | null, f: { w: number; h: number } | null): boolean => {
       if (!c || !f) return false;
@@ -172,11 +169,11 @@ export function createPanel(actions: PanelActions): Panel {
       const y = ((e.clientY - b.top) / b.height) * f.h;
       return x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h;
     };
-    if (captionNow?.visible && hit(captionNow.card, captionNow.frame)) return 'caption';
+    if (textNow?.visible && hit(textNow.card, textNow.frame)) return 'text';
     if (deckNow?.visible && hit(deckNow.card, deckNow.frame)) return 'deck';
     return null;
   };
-  let previewDrag: { id: number; x: number; y: number; card: 'caption' | 'deck' } | null = null;
+  let previewDrag: { id: number; x: number; y: number; card: 'text' | 'deck' } | null = null;
   preview.addEventListener('pointerdown', (e) => {
     const over = e.button === 0 ? overCard(e) : null;
     if (!over) return;
@@ -195,7 +192,7 @@ export function createPanel(actions: PanelActions): Panel {
       return;
     }
     const b = preview.getBoundingClientRect();
-    (previewDrag.card === 'caption' ? actions.caption : actions).dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
+    (previewDrag.card === 'text' ? actions.text : actions).dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
     previewDrag.x = e.clientX;
     previewDrag.y = e.clientY;
   });
@@ -213,7 +210,7 @@ export function createPanel(actions: PanelActions): Panel {
       const over = overCard(e);
       if (!over) return;
       e.preventDefault();
-      (over === 'caption' ? actions.caption : actions).resizeShown(Math.exp(-e.deltaY * 0.0025));
+      (over === 'text' ? actions.text.resizeShown : actions.resizeBy)(Math.exp(-e.deltaY * 0.0025));
     },
     { passive: false },
   );
@@ -225,7 +222,7 @@ export function createPanel(actions: PanelActions): Panel {
   lock.type = 'button';
   lock.title = 'Stops your hands moving or resizing the card (L). Press again to use them.';
   lock.addEventListener('click', () => actions.toggleLock());
-  body.append(tabList, hint, deck.section, text.section, picture.section, captionTab.section, lock, previewBlock, foot);
+  body.append(tabList, hint, deck.section, text.section, picture.section, lock, previewBlock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -248,7 +245,7 @@ export function createPanel(actions: PanelActions): Panel {
     if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
     const lockKey = (e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (lockKey) actions.toggleLock();
-    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'caption' ? captionTab.onKey(e) : picture.onKey(e));
+    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : picture.onKey(e));
     if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
@@ -256,10 +253,8 @@ export function createPanel(actions: PanelActions): Panel {
   });
 
   // typing in the text box: the "Keys on" badge would be wrong (the keys type)
-  for (const box of [text.box, captionTab.box]) {
-    box.addEventListener('focus', () => card.classList.add('typing'));
-    box.addEventListener('blur', () => card.classList.remove('typing'));
-  }
+  text.box.addEventListener('focus', () => card.classList.add('typing'));
+  text.box.addEventListener('blur', () => card.classList.remove('typing'));
 
   // a paste on the panel: words go to Text (in place of what is there), else a picture goes to Picture. Neither is shown in
   // the video until the person presses Show. A paste into the text box itself goes in at the cursor, as in any text box.
@@ -269,12 +264,8 @@ export function createPanel(actions: PanelActions): Panel {
     const words = data.getData('text/plain');
     const file = [...data.files].find((f) => looksLikePicture(f)) ?? [...data.items].find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile() ?? null;
     const inBox = e.composedPath()[0] === text.box;
-    if (words.trim() && e.composedPath()[0] === captionTab.box) {
-      actions.caption.hideIf(); // into the caption's own box, at the cursor; it waits for Show like any paste
-      return;
-    }
     if (words.trim()) {
-      actions.hideIf('text'); // what is pasted is not in the video until the person presses Show
+      actions.text.hideIf(); // what is pasted is not in the video until the person presses Show
       if (inBox) return; // it goes in at the cursor, as in any text box
       e.preventDefault();
       setOpen(true);
@@ -318,11 +309,7 @@ export function createPanel(actions: PanelActions): Panel {
     }
     const words = e.dataTransfer?.getData('text/plain') ?? '';
     if (!words.trim()) return;
-    if (e.composedPath()[0] === captionTab.box) {
-      actions.caption.hideIf();
-      return; // dropped on the caption's box: it goes in where it lands
-    }
-    actions.hideIf('text');
+    actions.text.hideIf();
     if (e.composedPath()[0] === text.box) return; // dropped on the box: it goes in where it lands
     e.preventDefault();
     setOpen(true);
@@ -419,7 +406,6 @@ export function createPanel(actions: PanelActions): Panel {
       deck.destroy();
       text.destroy();
       picture.destroy();
-      captionTab.destroy();
       gone.abort();
       sizeWatch.disconnect();
       host.remove();
@@ -429,17 +415,16 @@ export function createPanel(actions: PanelActions): Panel {
     keysActive: () => card.matches(':focus-within') && !deck.pickerOpen() && !card.classList.contains('typing'),
     update(info) {
       deck.update(info.deck);
-      text.update({ text: info.deck.text, on: info.deck.visible && info.deck.shown === 'text', place: info.deck.place });
+      text.update({ text: info.text.text, on: info.text.visible, place: info.text.place, vplace: info.text.vplace });
       picture.update(info.deck);
-      captionTab.update({ text: info.caption.text, on: info.caption.visible, place: info.caption.place, vplace: info.caption.vplace });
-      const anyVisible = info.deck.visible || info.caption.visible;
+      const anyVisible = info.deck.visible || info.text.visible;
       lock.textContent = info.locked ? 'Unlock my gestures' : 'Lock my gestures';
       lock.setAttribute('aria-pressed', String(info.locked));
       lock.classList.toggle('on', info.locked);
       lock.hidden = !anyVisible && !info.locked; // only while something is in the video (the panel stays short)
-      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'caption' ? info.caption.visible : info.deck.visible && info.deck.shown === k);
+      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
-      captionNow = info.caption;
+      textNow = info.text;
       previewBlock.hidden = !anyVisible;
       preview.title = anyVisible ? 'Drag a card here to move it. Scroll on it to resize it.' : '';
       card.dataset.state = info.state;
@@ -485,7 +470,6 @@ const CSS = `
   .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
   .tab.live::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 6px; vertical-align: 2px; border-radius: 50%; background: var(--ok); }
   .text-box { box-sizing: border-box; width: 100%; min-height: 84px; max-height: 220px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; }
-  .text-box.short { min-height: 52px; }
   .text-box::placeholder { color: #8d889c; }
   .text-box:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
   .select { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; }

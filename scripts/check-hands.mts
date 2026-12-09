@@ -139,7 +139,7 @@ const curled = { left: [{ t: 0, pose: 'pinch-curled', at: L(1.2) }, { t: 0.6, po
 check('not any more: one hand pinching and opening does not resize it', still(run(curled, 2.4, showingCard), showingCard));
 const swipe = { left: [{ t: 0, pose: 'open', at: L(1.3) }, { t: 0.4, pose: 'open', at: L(1.3) }, { t: 0.7, pose: 'open', at: L(0.8) }, { t: 1.3, pose: 'open', at: L(0.8) }], right: [] } as Script;
 check('not any more: a quick swipe of an open hand does nothing (the slide is changed with the keys or the panel)', still(run(swipe, 1.6, showingCard), showingCard));
-// ---- two cards (the main card and the caption): the hands take the one nearest them, and keep it until they let go
+// ---- two cards (the main card and the text card): the hands take the one nearest them, and keep it until they let go
 interface Two { center: { x: number; y: number }; size: number; w: number; h: number }
 function runTwo(script: Script, seconds: number, start: Two[]): { cards: Two[]; held: number[] } {
   const rig = new HandRig(ASPECT, ASPECT);
@@ -171,14 +171,14 @@ function runTwo(script: Script, seconds: number, start: Two[]): { cards: Two[]; 
   }
   return { cards, held };
 }
-// a slide high up on one side, a caption low in the middle (gesture units: picture heights, x mirrored)
+// a slide high up on one side, a text card low in the middle (gesture units: picture heights, x mirrored)
 const pair = (): Two[] => [{ center: { x: 0.5, y: 0.4 }, size: 0.6, w: 0.8, h: 0.6 }, { center: { x: MID, y: 0.86 }, size: 32, w: 0.7, h: 0.12 }];
 const capMove = runTwo({ left: [{ t: 0, pose: 'two', at: L(MID, 0.84) }, { t: 0.5, pose: 'two', at: L(MID, 0.84) }, { t: 1.5, pose: 'two', at: L(MID + 0.3, 0.7) }, { t: 2.2, pose: 'two', at: L(MID + 0.3, 0.7) }], right: [], rate: 10 }, 2.4, pair());
-check('two cards: two fingers over the caption move only the caption (10 readings a second)', capMove.held.join() === '1' && Math.abs(capMove.cards[1].center.x - (MID + 0.3)) < 0.05 && capMove.cards[0].center.x === 0.5 && capMove.cards[0].center.y === 0.4, `held ${capMove.held.join('>')}, caption at ${capMove.cards[1].center.x.toFixed(2)},${capMove.cards[1].center.y.toFixed(2)}`);
+check('two cards: two fingers over the text card move only the text card (10 readings a second)', capMove.held.join() === '1' && Math.abs(capMove.cards[1].center.x - (MID + 0.3)) < 0.05 && capMove.cards[0].center.x === 0.5 && capMove.cards[0].center.y === 0.4, `held ${capMove.held.join('>')}, caption at ${capMove.cards[1].center.x.toFixed(2)},${capMove.cards[1].center.y.toFixed(2)}`);
 const slideMove = runTwo({ left: [{ t: 0, pose: 'two', at: L(0.5, 0.4) }, { t: 0.5, pose: 'two', at: L(0.5, 0.4) }, { t: 1.6, pose: 'two', at: L(MID, 0.86) }, { t: 2.2, pose: 'two', at: L(MID, 0.86) }], right: [], rate: 10 }, 2.4, pair());
-check('two cards: a move that starts on the slide stays on the slide, even when the hand passes over the caption', slideMove.held.join() === '0' && slideMove.cards[1].center.x === MID && Math.abs(slideMove.cards[0].center.x - MID) < 0.05, `held ${slideMove.held.join('>')}, slide at ${slideMove.cards[0].center.x.toFixed(2)}`);
+check('two cards: a move that starts on the slide stays on the slide, even when the hand passes over the text card', slideMove.held.join() === '0' && slideMove.cards[1].center.x === MID && Math.abs(slideMove.cards[0].center.x - MID) < 0.05, `held ${slideMove.held.join('>')}, slide at ${slideMove.cards[0].center.x.toFixed(2)}`);
 const capGrow = runTwo({ left: [{ t: 0, pose: 'pinch', at: L(MID - 0.15, 0.86) }, { t: 0.5, pose: 'pinch', at: L(MID - 0.15, 0.86) }, { t: 1.5, pose: 'pinch', at: L(MID - 0.35, 0.86) }, { t: 2.2, pose: 'pinch', at: L(MID - 0.35, 0.86) }], right: [{ t: 0, pose: 'pinch', at: L(MID + 0.15, 0.86) }, { t: 0.5, pose: 'pinch', at: L(MID + 0.15, 0.86) }, { t: 1.5, pose: 'pinch', at: L(MID + 0.35, 0.86) }, { t: 2.2, pose: 'pinch', at: L(MID + 0.35, 0.86) }], rate: 10 }, 2.4, pair());
-check('two cards: both hands pinched round the caption resize only the caption', capGrow.held.join() === '1' && capGrow.cards[1].size > 32 * 1.6 && capGrow.cards[0].size === 0.6, `held ${capGrow.held.join('>')}, caption ${capGrow.cards[1].size.toFixed(1)}, slide ${capGrow.cards[0].size}`);
+check('two cards: both hands pinched round the text card resize only the text card', capGrow.held.join() === '1' && capGrow.cards[1].size > 32 * 1.6 && capGrow.cards[0].size === 0.6, `held ${capGrow.held.join('>')}, caption ${capGrow.cards[1].size.toFixed(1)}, slide ${capGrow.cards[0].size}`);
 check('tuning: the move needs the pose briefly, and survives short dropouts', DECK_TUNING.moveDwellS < DECK_TUNING.moveGraceS && DECK_TUNING.moveGraceS <= 0.5);
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');

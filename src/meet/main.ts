@@ -3,8 +3,8 @@
 // is drawn on a card beside the person (deck.ts) before the frame goes on to Meet. Everyone in the call sees it, because it is
 // part of the video. Files are read in this browser; nothing is uploaded.
 //
-// The card shows slides, or pasted text, or a pasted picture (clip.ts, paste-panel.ts): one at a time, the one last shown.
-// A caption (caption.ts) can sit beside it: a second, small text card with its own words and place.
+// The main card shows slides or a pasted picture (clip.ts, paste-panel.ts): one at a time, the one last shown. Pasted or typed
+// text is its own card (text-card.ts), with its own words and place, alone or beside the main card.
 // The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). Everything else (opening a file,
 // showing and hiding, changing slide, zooming, the card's size and place, snapshots of part of a slide) is the mouse and the
 // keyboard, on the panel (panel.ts, deck-panel.ts).
@@ -21,7 +21,7 @@ import { HandRig } from '../hands/rig.ts';
 import { installCamera } from './camera.ts';
 import type { Camera, Pipeline } from './camera.ts';
 import { Deck } from './deck.ts';
-import { Caption } from './caption.ts';
+import { TextCard } from './text-card.ts';
 import { DeckGestures } from './deck-gestures.ts';
 import type { DeckHands } from './deck-gestures.ts';
 import { HandModel } from './hand-model.ts';
@@ -76,10 +76,10 @@ import type { Panel, PanelInfo } from './panel.ts';
     const hands = new DeckGestures();
     let handMode: DeckHands['mode'] = 'off';
     const deck = new Deck(() => refresh(), reduce);
-    const caption = new Caption(() => refresh(), reduce);
+    const text = new TextCard(() => refresh(), reduce);
     /** The cards the hands can take hold of, in the order the gestures are told about them. */
-    const cards = [deck, caption] as const;
-    const anyVisible = (): boolean => deck.visible || caption.visible;
+    const cards = [deck, text] as const;
+    const anyVisible = (): boolean => deck.visible || text.visible;
     const model = new HandModel();
     let lastPreview = 0;
     let detecting = false;
@@ -103,14 +103,14 @@ import type { Panel, PanelInfo } from './panel.ts';
 
     function tick(now: number): void {
       rig.tick(now);
-      applyHands(hands.update(rig.frame(now), [deck.card(), caption.card()]));
+      applyHands(hands.update(rig.frame(now), [deck.card(), text.card()]));
     }
 
     function feed(found: RawHandLike[]): void {
       if (closed) return;
       const now = performance.now();
       rig.push(now, found);
-      applyHands(hands.update(rig.frame(now), [deck.card(), caption.card()]));
+      applyHands(hands.update(rig.frame(now), [deck.card(), text.card()]));
       if (found.length) handsAt = now;
     }
 
@@ -164,7 +164,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       const now = performance.now();
       tick(now);
       maybeDetect(p, frame, now);
-      if (!deck.drawing() && !caption.drawing()) {
+      if (!deck.drawing() && !text.drawing()) {
         preview(frame, now);
         return frame; // nothing to draw: the frame goes through untouched
       }
@@ -175,7 +175,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       const ctx = p.ctx!;
       ctx.drawImage(frame, 0, 0, width, height);
       if (deck.drawing()) deck.draw(ctx, width, height, now);
-      if (caption.drawing()) caption.draw(ctx, width, height, now); // on top of the main card
+      if (text.drawing()) text.draw(ctx, width, height, now); // on top of the main card
       const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
       frame.close();
       preview(p.canvas, now);
@@ -213,9 +213,6 @@ import type { Panel, PanelInfo } from './panel.ts';
       place: (where) => deck.setPlace(where),
       dragBy: (dx, dy) => deck.dragBy(dx, dy),
       resizeBy: (f) => deck.resizeBy(f),
-      resizeShown: (f) => deck.resizeShown(f),
-      setText: (patch) => deck.setText(patch),
-      toggleText: () => deck.toggle('text'),
       hideIf: (source) => deck.hideIf(source),
       openPicture: (blob, name) => void deck.openPicture(blob, name),
       togglePicture: () => deck.toggle('picture'),
@@ -230,16 +227,16 @@ import type { Panel, PanelInfo } from './panel.ts';
       stepSnapshot: (d) => deck.stepSnapshot(d),
       fullPicture: (i) => deck.fullPicture(i),
       smallPicture: (i) => deck.smallPicture(i),
-      caption: {
-        setText: (patch) => caption.setText(patch),
-        toggle: () => caption.toggle(),
+      text: {
+        setText: (patch) => text.setText(patch),
+        toggle: () => text.toggle(),
         hideIf: () => {
-          if (caption.visible) caption.hide();
+          if (text.visible) text.hide();
         },
-        place: (where) => caption.setPlace(where),
-        vplace: (where) => caption.setVPlace(where),
-        dragBy: (dx, dy) => caption.dragBy(dx, dy),
-        resizeShown: (f) => caption.resizeShown(f),
+        place: (where) => text.setPlace(where),
+        vplace: (where) => text.setVPlace(where),
+        dragBy: (dx, dy) => text.dragBy(dx, dy),
+        resizeShown: (f) => text.resizeShown(f),
       },
       close: () => close(),
       toggleLock: () => {
@@ -264,12 +261,12 @@ import type { Panel, PanelInfo } from './panel.ts';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
       } else if (anyVisible()) {
         const d = deck.info();
-        const main = !deck.visible ? 'Showing a caption' : d.shown === 'text' ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
-        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : deck.visible && caption.visible ? `${main} + caption` : main;
+        const main = !deck.visible ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
+        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : deck.visible && text.visible ? `${main} + text` : main;
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready') status = 'Presenting (hands loading…)';
       }
-      return { state: stateName, status, hint, locked, deck: deck.info(), caption: caption.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info() };
     }
     function refresh(): void {
       if (!closed) panel.update(info());
@@ -284,7 +281,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       if (session === me) session = null; // from the next frame on, the camera's frames go through untouched
       window.clearInterval(timer);
       deck.dispose();
-      caption.dispose();
+      text.dispose();
       model.close();
       panel.destroy();
     }
@@ -308,10 +305,9 @@ import type { Panel, PanelInfo } from './panel.ts';
             crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, skipped: d.skipped.map((k) => k.name),
             snapshots: d.snapshots, snapshot: d.snapshot, shown: d.shown,
           },
-          text: { chars: d.text.text.length, font: d.text.font, align: d.text.align, size: d.text.size, sizeUsed: d.text.sizeUsed, fit: d.text.fit, ready: d.text.ready },
-          caption: (() => {
-            const c = caption.info();
-            return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
+          text: (() => {
+            const c = text.info();
+            return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };

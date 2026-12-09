@@ -12,7 +12,7 @@
 //                  relaxes a little does not change it
 //                  anything else -> it stays where it was left
 //
-// With two cards in the video (the main card and the caption), a move takes the card nearest the hand when it takes hold, and a
+// With two cards in the video (the main card and the text card), a move takes the card nearest the hand when it takes hold, and a
 // resize the card nearest the middle of the two pinches; that card stays the one held until the hands let go.
 //
 // Positions are the gestures' own: picture heights, x mirrored like the person's own preview, so the card follows the hand in
@@ -89,7 +89,7 @@ export class DeckGestures {
     return this.twoFor[side] >= DECK_TUNING.moveDwellS && this.twoGap[side] <= DECK_TUNING.moveGraceS;
   }
 
-  /** `cards`: the main card, or the main card and the caption. Only those with something in the video take part. */
+  /** `cards`: the main card, or the main card and the text card. Only those with something in the video take part. */
   update(f: GestureFrame, cards: DeckCard | DeckCard[]): DeckHands {
     const list = Array.isArray(cards) ? cards : [cards];
     const events: string[] = [];

@@ -1,19 +1,32 @@
-// The caption: a second, small text card in the video, beside whatever the main card shows (a slide, a picture or text). It
-// has its own words, font, size and alignment, and its own place: it starts at the bottom in the middle, like a caption on a
-// story. Left, Centre and Right (as the person sees themselves, like the main card's Place) and Top, Middle and Bottom pin it;
+// The text card: pasted or typed words on their own card in the video, beside whatever the main card shows (a slide or a
+// picture), or alone. It has its own words, font, size and alignment, and its own place: it starts at the bottom in the
+// middle, like a caption on a story. Left, Centre and Right (as the person sees themselves, like the main card's Place) and Top, Middle and Bottom pin it;
 // a hand or a drag on the preview moves it freely. Same white card as the main one (card-draw.ts). Nothing is saved.
 
 import type { Rect } from '../sheet/types.ts';
 import { renderText, TEXT_SIZE } from './clip.ts';
 import type { TextAlign, TextPicture } from './clip.ts';
 import { clampCenter, mirroredBox, paintCard } from './card-draw.ts';
-import type { Place, TextInfo } from './deck.ts';
+import type { Place } from './deck.ts';
 
 export type VPlace = 'top' | 'middle' | 'bottom';
 
-export const CAPTION_SIZE = 32;
+export interface TextInfo {
+  text: string;
+  font: string;
+  /** Where each line sits in the card. */
+  align: TextAlign;
+  /** The size asked for (pixels on a 720 video), and the one used (smaller when it had to shrink to fit). */
+  size: number;
+  sizeUsed: number;
+  fit: TextPicture['fit'];
+  /** Whether there is text to show. */
+  ready: boolean;
+  /** The text card as drawn, for the panel's preview. */
+  picture: ImageBitmap | null;
+}
 
-export interface CaptionInfo {
+export interface TextCardInfo {
   visible: boolean;
   text: TextInfo;
   /** The side and the height it is pinned to; null once a hand or the mouse has moved it that way. */
@@ -26,11 +39,11 @@ export interface CaptionInfo {
 
 type Pt = { x: number; y: number };
 
-export class Caption {
+export class TextCard {
   visible = false;
   private value = '';
   private font = 'Arial';
-  private size = CAPTION_SIZE;
+  private size = TEXT_SIZE.initial;
   private align: TextAlign = 'centre';
   private pic: TextPicture | null = null;
   private laidOutFor = 16 / 9;
@@ -136,7 +149,7 @@ export class Caption {
     return { ready: !!this.pic, visible: this.visible, center: this.center ?? this.shownCenter ?? { x: this.aspect / 2, y: 0.85 }, size: this.size, box };
   }
 
-  info(): CaptionInfo {
+  info(): TextCardInfo {
     return {
       visible: this.visible,
       text: {

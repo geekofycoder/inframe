@@ -6,9 +6,9 @@
 // thumbnail). Specific: the crop is a snapshot, a part of a slide the person boxed in the picker; snapshots are kept in a list
 // (and remembered for the file), so they can be prepared before the meeting and stepped through, or taken on the spot.
 //
-// Pasted text and pictures (clip.ts) use the same card: one thing is in the video at a time, the one last shown ("source"),
-// and the card keeps its place, size and the hand's grip when that changes. They have no name label above the card. Text sets
-// the card's height from its size; slides and pictures share the Size setting. A picture can be zoomed like a slide.
+// A pasted picture (clip.ts) uses the same card: one thing is in it at a time, the one last shown ("source"), and the card
+// keeps its place, size and the hand's grip when that changes. No name label above a picture. (Text is its own card beside
+// this one: text-card.ts.) Slides and pictures share the Size setting. A picture can be zoomed like a slide.
 //
 // Placement: "Left" means on your left as you see yourself in Meet's mirrored preview. The video that is sent is not mirrored,
 // so there the card sits on the other side, and its writing reads the right way for everyone else. The card's middle is kept
@@ -19,29 +19,14 @@ import { BRAND } from '../brand.ts';
 import { OfficeError, readOfficeFile } from '../sheet/open.ts';
 import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
 import type { Rect, Slide } from '../sheet/types.ts';
-import { decodePicture, PictureError, renderText, TEXT_SIZE } from './clip.ts';
-import type { Level, TextAlign, TextPicture } from './clip.ts';
+import { decodePicture, PictureError } from './clip.ts';
+import type { Level } from './clip.ts';
 import { clampCenter, mirroredBox, paintCard, roundRect } from './card-draw.ts';
 
 export type Place = 'left' | 'centre' | 'right';
 export type Mode = 'entire' | 'specific';
-/** What the card shows: the open file's slides, the pasted text, or the pasted picture. */
-export type Source = 'slides' | 'text' | 'picture';
-
-export interface TextInfo {
-  text: string;
-  font: string;
-  /** Where each line sits in the card. */
-  align: TextAlign;
-  /** The size asked for (pixels on a 720 video), and the one used (smaller when it had to shrink to fit). */
-  size: number;
-  sizeUsed: number;
-  fit: TextPicture['fit'];
-  /** Whether there is text to show. */
-  ready: boolean;
-  /** The text card as drawn, for the panel's preview. */
-  picture: ImageBitmap | null;
-}
+/** What the card shows: the open file's slides, or the pasted picture. */
+export type Source = 'slides' | 'picture';
 
 export interface PictureInfo {
   state: 'empty' | 'reading' | 'ready' | 'error';
@@ -104,7 +89,6 @@ export interface DeckInfo {
   snapshot: number;
   /** What the card shows (when visible), or last showed. */
   shown: Source;
-  text: TextInfo;
   pic: PictureInfo;
 }
 
@@ -160,13 +144,6 @@ export class Deck {
   private frameSize: { w: number; h: number } | null = null;
   visible = false;
   private source: Source = 'slides';
-  private textValue = '';
-  private textFont = 'Arial';
-  private textSize = TEXT_SIZE.initial;
-  private textAlign: TextAlign = 'centre';
-  private textPic: TextPicture | null = null;
-  /** The video shape the text was laid out for (its lines wrap at a share of the video's width). */
-  private textAspect = 16 / 9;
   private pic: Picture | null = null;
   private picState: PictureInfo['state'] = 'empty';
   private picError = '';
@@ -304,9 +281,6 @@ export class Deck {
     this.bytes = 0;
     this.state = 'empty';
     this.lastCard = null;
-    this.textPic?.level.bitmap.close();
-    this.textPic = null;
-    this.textValue = '';
     for (const l of this.pic?.levels ?? []) l.bitmap.close();
     this.pic = null;
     this.picGen++;
@@ -351,32 +325,11 @@ export class Deck {
   }
 
   private hasContent(source: Source): boolean {
-    if (source === 'text') return !!this.textPic;
     if (source === 'picture') return !!this.pic;
     return this.state === 'ready' && this.slides.length > 0;
   }
 
-  // ------------------------------------------------------------------ pasted text and pictures
-
-  /** New words, font or size for the text card. Drawn now (the panel waits for a pause in typing before sending words). */
-  setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void {
-    if (this.disposed) return;
-    if (patch.text !== undefined) this.textValue = patch.text;
-    if (patch.font) this.textFont = patch.font;
-    if (patch.align) this.textAlign = patch.align;
-    if (patch.size !== undefined && Number.isFinite(patch.size)) this.textSize = Math.round(Math.max(TEXT_SIZE.min, Math.min(TEXT_SIZE.max, patch.size)));
-    this.drawText();
-    this.onChange();
-  }
-
-  private drawText(): void {
-    const next = renderText(this.textValue, this.textFont, this.textSize, this.aspect, this.textAlign);
-    const old = this.textPic;
-    this.textPic = next;
-    this.textAspect = this.aspect;
-    old?.level.bitmap.close(); // nothing else holds it: frames are drawn on this same thread
-    if (!next && this.source === 'text') this.visible = false; // emptied while showing: nothing left to show
-  }
+  // ------------------------------------------------------------------ a pasted picture
 
   /** Opens a pasted or dropped picture, in place of the last one. It is not shown until the person asks. */
   async openPicture(blob: Blob, name: string): Promise<void> {
@@ -432,29 +385,17 @@ export class Deck {
     this.onChange();
   }
 
-  private resizeBase: { size: number; text: number } | null = null;
+  private resizeBase: number | null = null;
 
   /** Both hands took hold to resize: sizes are measured from now. */
   beginResize(): void {
-    this.resizeBase = { size: this.size, text: this.textSize };
+    this.resizeBase = this.size;
   }
 
-  /** The hands' resize: `scale` times the size when they took hold (the text's size while text is shown). */
+  /** The hands' resize: `scale` times the size when they took hold. */
   resizeFromGrab(scale: number): void {
-    if (!this.resizeBase) this.beginResize();
-    const base = this.resizeBase!;
-    if (this.visible && this.source === 'text') {
-      const n = Math.round(Math.max(TEXT_SIZE.min, Math.min(TEXT_SIZE.max, base.text * scale)));
-      if (n !== this.textSize) this.setText({ size: n });
-    } else {
-      this.setSize(base.size * scale, false);
-    }
-  }
-
-  /** Bigger or smaller: the text's size while text is shown, else the card's size. */
-  resizeShown(factor: number): void {
-    if (this.visible && this.source === 'text') this.setText({ size: this.textSize * factor });
-    else this.resizeBy(factor);
+    if (this.resizeBase === null) this.beginResize();
+    this.setSize(this.resizeBase! * scale, false);
   }
 
   hide(): void {
@@ -730,16 +671,6 @@ export class Deck {
       snapshots: this.snapshots.map((sn) => ({ slide: sn.slide, rect: { ...sn.rect } })),
       snapshot: this.mode === 'specific' ? this.snapshot : -1,
       shown: this.source,
-      text: {
-        text: this.textValue,
-        font: this.textFont,
-        align: this.textAlign,
-        size: this.textSize,
-        sizeUsed: this.textPic?.sizeUsed ?? this.textSize,
-        fit: this.textPic?.fit ?? 'ok',
-        ready: !!this.textPic,
-        picture: this.textPic?.level.bitmap ?? null,
-      },
       pic: this.pictureInfo(),
     };
   }
@@ -794,7 +725,7 @@ export class Deck {
     let levels: Level[];
     let crop: Rect;
     let label: string | null = null;
-    let wantSize = this.size;
+    const wantSize = this.size;
     if (this.source === 'slides') {
       const slide = this.slides[this.index];
       const r = this.rendered.get(this.index);
@@ -803,13 +734,6 @@ export class Deck {
       crop = this.crop;
       levels = r.levels;
       label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
-    } else if (this.source === 'text') {
-      if (this.textPic && Math.abs(this.textAspect - this.aspect) > 0.02) this.drawText(); // laid out for another video shape
-      const t = this.textPic;
-      if (!t) return false;
-      crop = { x: 0, y: 0, w: t.width, h: t.height };
-      levels = [t.level];
-      wantSize = t.heightShare;
     } else {
       const p = this.pic;
       if (!p) return false;
