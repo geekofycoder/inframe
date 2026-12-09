@@ -37,8 +37,9 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Text and pictures
 
-The panel has three tabs: **Slides**, **Text** and **Picture**. One thing is in the video at a time, whatever you last pressed
-**Show in my video** for; the card keeps its place, and a dot on a tab marks what is showing.
+The panel has four tabs: **Slides**, **Text**, **Picture** and **Caption**. The main card shows one of slides, text or a picture
+at a time, whatever you last pressed **Show in my video** for; it keeps its place. A **caption** can sit beside it, and a dot on
+each tab marks what is showing (so up to two dots).
 
 - **Text**: paste or type in the box, choose a font (Arial, Verdana, Trebuchet MS, Georgia, Times New Roman, Courier New, Comic
   Sans MS: those this browser has) and a size, then **Show in my video**. A white card with dark writing; it changes as you
@@ -48,6 +49,11 @@ The panel has three tabs: **Slides**, **Text** and **Picture**. One thing is in 
 - **Picture**: copy a screenshot (Mac ⌘⌃⇧4, Windows Windows key+Shift+S) or any picture, click the panel and paste, or drop or
   choose one, then **Show in my video**. Zoom into part of it as with slides. PNG, JPEG, WebP, GIF (first frame) and BMP; not
   iPhone HEIC photos or SVG drawings.
+- **Caption**: a second, small text card, beside whatever the main card shows (a slide and a caption, a picture and a caption,
+  or text and a caption). Its own box, font, size (32 by default) and alignment; **Show caption** / **Hide caption**. It starts
+  at the bottom in the middle; **Left / Centre / Right** and **Top / Middle / Bottom** pin it, and you can drag it on **What
+  others see** or move it with your hand. One caption at a time. A paste into its box goes in there; any other paste on the panel
+  goes to Text or Picture as below.
 - A paste on the panel goes to Text when the clipboard has words, else to Picture when it has a picture; a dropped picture goes
   to Picture, a dropped .pptx or .xlsx to Slides. Nothing pasted goes into the video until you press Show (a clipboard can hold
   something private): pasted into a tab that is in the video, the card leaves the video until you press Show again. Typing in
@@ -63,7 +69,8 @@ The panel has three tabs: **Slides**, **Text** and **Picture**. One thing is in 
 - **Mouse**: drag the card on **What others see** to put it anywhere; scroll on it to resize it. **Left / Centre / Right** put it
   at a side (as you see yourself). The Size slider sets its height.
 - **Hands**: hold up two fingers (index and middle) and move your hand; the card (slide, text or picture) follows, as far as
-  your hand goes. Lower the fingers to let go. Pinch with both hands and spread them to make the card bigger, or bring them
+  your hand goes. With a caption in the video too, your hand takes the card nearest it (the caption where they overlap), and
+  keeps that one until you let go; the two-hand pinch resizes the card nearest the middle of your hands. Lower the fingers to let go. Pinch with both hands and spread them to make the card bigger, or bring them
   together to make it smaller (text: the text's size); a small wobble is ignored. **Lock my gestures** (or L) stops the hands
   doing anything, so talking with your hands never moves the card; **Unlock my gestures** gives them back. The hand model is
   only run while something is showing and the gestures are unlocked.
@@ -130,7 +137,7 @@ position after a reload), the camera stand-in and MediaPipe on the page's thread
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
 modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
-running), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+running), the caption beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box stays there), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
 the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and

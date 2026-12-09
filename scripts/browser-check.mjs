@@ -554,6 +554,76 @@ try {
   await clickText('Show in my video');
   check('tabs: back on Slides, "Show in my video" puts the slide back in the video', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides');
 
+  // ---- the caption: a second, small text card beside the slide, with its own words and place
+  const cap = async () => (await debug()).caption;
+  await clickText('Caption');
+  check('caption: a Caption tab with its own box; "Show caption" is off while it is empty', (await tabNow()) === 'Caption' && (await sr((r) => [...r.querySelectorAll('button')].find((b) => b.textContent === 'Show caption' && b.offsetParent !== null)?.disabled === true)));
+  await sr((r) => r.querySelectorAll('.text-box')[1].focus());
+  const capWords = 'Caption check: revenue up';
+  const keysBeforeCap = await p.evaluate(() => window.meetKeys);
+  await p.keyboard.type(capWords);
+  await p.waitForTimeout(500);
+  check('caption: typing in its box only types: the Text tab keeps its words, Meet hears no keys, nothing new in the video', (await cap()).chars === capWords.length && (await cap()).visible === false && (await debug()).text.chars !== capWords.length && (await p.evaluate(() => window.meetKeys)) === keysBeforeCap && (await dbg()).visible && (await dbg()).shown === 'slides');
+  await clickText('Show caption');
+  check('caption: "Show caption" puts it in the video beside the slide (both are in)', await waitFor(p, (k) => window[k]?.().caption.visible && !!window[k]().caption.card && window[k]().deck.visible, DEBUG));
+  await p.waitForTimeout(900);
+  const cc = (await cap()).card;
+  const ccInk = await region(cc, ink);
+  const slideNow = (await dbg()).card;
+  const slidePart = await region({ x: slideNow.x, y: slideNow.y, w: slideNow.w, h: Math.min(slideNow.h, cc.y - slideNow.y) * 0.8 });
+  check('caption: at the bottom, in the middle, a white card with dark writing; the slide is still in the video above it', Math.abs(mid(cc).x - 640) < 12 && cc.y + cc.h > 0.9 * 720 && ccInk.light > 0.5 && ccInk.ink.n > 80 && slidePart.light > 0.4, `caption at ${Math.round(mid(cc).x)},${Math.round(cc.y)} ${Math.round(cc.w)}x${Math.round(cc.h)}, ${(ccInk.light * 100).toFixed(0)}% light, ink ${ccInk.ink.n}; slide ${(slidePart.light * 100).toFixed(0)}% light`);
+  check('caption: two tabs show a dot (Slides and Caption), and the panel says both are in', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides,Caption' && /\+ caption/.test(await status()), await status());
+  await shot('caption-and-slide');
+  // the hands: two fingers on the caption move the caption, not the slide
+  const slideAt = mid((await dbg()).card);
+  const capAt = mid((await cap()).card);
+  const CX = aspect - capAt.x / 720;
+  const CY = capAt.y / 720;
+  await play([K(0, 'two', CX, CY), K(0.6, 'two', CX, CY), K(1.6, 'two', CX + 0.3, CY - 0.15), K(2.2, 'two', CX + 0.3, CY - 0.15)], [], 2.4);
+  await play([K(0, 'open', CX + 0.3, CY - 0.15), K(0.5, 'open', CX + 0.3, CY - 0.15)], [], 0.6);
+  await p.waitForTimeout(500);
+  const capMoved = mid((await cap()).card);
+  const slideStill = mid((await dbg()).card);
+  check('caption: two fingers on the caption move the caption (as far as the hand), and leave the slide where it was', Math.abs(capMoved.x - capAt.x + 0.3 * 720) < 15 && Math.abs(capMoved.y - capAt.y + 0.15 * 720) < 15 && Math.abs(slideStill.x - slideAt.x) < 3 && Math.abs(slideStill.y - slideAt.y) < 3, `caption moved ${Math.round(capMoved.x - capAt.x)}, ${Math.round(capMoved.y - capAt.y)}; slide ${Math.round(slideStill.x - slideAt.x)}`);
+  await clickText('Lock my gestures');
+  await play([K(0, 'two', CX + 0.3, CY - 0.15), K(0.6, 'two', CX + 0.3, CY - 0.15), K(1.6, 'two', CX, CY), K(2.2, 'two', CX, CY)], [], 2.4);
+  await p.waitForTimeout(400);
+  check('caption: "Lock my gestures" locks the caption too', Math.abs(mid((await cap()).card).x - capMoved.x) < 3);
+  await clickText('Unlock my gestures');
+  await clickText('Top');
+  await p.waitForTimeout(900);
+  const capTop = (await cap()).card;
+  check('caption: Top puts it at the top (keeping where it is across)', capTop.y < 0.08 * 720 && (await cap()).vplace === 'top' && Math.abs(mid(capTop).x - capMoved.x) < 6, `y ${Math.round(capTop.y)}, x ${Math.round(mid(capTop).x)}`);
+  await sr((r) => [...r.querySelectorAll('[title="Centre as you see yourself in Meet"]')].find((b) => b.offsetParent !== null).click());
+  await clickText('Bottom');
+  await p.waitForTimeout(900);
+  const capHome = (await cap()).card;
+  check('caption: Centre and Bottom put it back at the bottom in the middle', Math.abs(mid(capHome).x - 640) < 6 && capHome.y + capHome.h > 0.9 * 720, `${Math.round(mid(capHome).x)}, ${Math.round(capHome.y + capHome.h)}`);
+  // the mouse: dragging the caption on "What others see" moves the caption, not the slide
+  const pv2 = await sr((r) => { const c = r.querySelector('.preview'); c.scrollIntoView({ block: 'center' }); const b = c.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+  const slideBeforeDrag = mid((await dbg()).card);
+  const cm = mid(capHome);
+  await p.mouse.move(pv2.x + (cm.x / 1280) * pv2.w, pv2.y + (cm.y / 720) * pv2.h);
+  await p.mouse.down();
+  for (let i = 1; i <= 8; i++) await p.mouse.move(pv2.x + (cm.x / 1280) * pv2.w + (pv2.w * 0.15 * i) / 8, pv2.y + (cm.y / 720) * pv2.h - (pv2.h * 0.3 * i) / 8);
+  await p.mouse.up();
+  await p.waitForTimeout(700);
+  const capDragged = mid((await cap()).card);
+  check('caption: dragging it on "What others see" moves the caption, and not the slide', Math.abs(capDragged.x - cm.x - 0.15 * 1280) < 25 && Math.abs(capDragged.y - cm.y + 0.3 * 720) < 25 && Math.abs(mid((await dbg()).card).x - slideBeforeDrag.x) < 3, `caption moved ${Math.round(capDragged.x - cm.x)}, ${Math.round(capDragged.y - cm.y)}`);
+  // a paste into the caption's own box goes in at the cursor there (not to the Text tab), and waits for Show
+  await p.evaluate((t) => navigator.clipboard.writeText(t), ' 12%');
+  const textCharsBefore = (await debug()).text.chars;
+  await sr((r) => { const b = r.querySelectorAll('.text-box')[1]; b.focus(); b.setSelectionRange(b.value.length, b.value.length); });
+  await p.keyboard.press('ControlOrMeta+V');
+  await p.waitForTimeout(500);
+  check('caption: a paste into its box goes in there (the Text tab keeps its words), and the caption waits for Show', (await sr((r) => r.querySelectorAll('.text-box')[1].value)) === capWords + ' 12%' && (await debug()).text.chars === textCharsBefore && (await tabNow()) === 'Caption' && (await cap()).visible === false, `${await sr((r) => r.querySelectorAll('.text-box')[1].value)}; visible ${(await cap()).visible}`);
+  await clickText('Show caption');
+  await waitFor(p, (k) => window[k]?.().caption.visible, DEBUG);
+  await clickText('Hide caption');
+  await p.waitForTimeout(800);
+  check('caption: "Hide caption" takes only the caption out; the slide stays', (await cap()).visible === false && (await cap()).card === null && (await dbg()).visible, JSON.stringify(await cap()));
+  await clickText('Slides');
+
   // ---- cost, and putting it away
   await p.waitForTimeout(1500);
   const cost = (await debug()).processMs;
@@ -589,7 +659,7 @@ try {
   const framesAtClose = (await debug()).frames;
   const closedVideo = await region({ x: 0, y: 0, w: 2000, h: 2000 });
   const stored = await p.evaluate(() => Object.keys(localStorage).map((k) => `${k}=${localStorage.getItem(k)}`).join('\n'));
-  check('close: nothing pasted was ever saved in the browser (only snapshot boxes and the panel\'s spot)', !/Speed please|Pasted from the clipboard|quick brown fox|chart\.png|Pasted picture/.test(stored), stored.slice(0, 200));
+  check('close: nothing pasted was ever saved in the browser (only snapshot boxes and the panel\'s spot)', !/Speed please|Caption check|Pasted from the clipboard|quick brown fox|chart\.png|Pasted picture/.test(stored), stored.slice(0, 200));
   check('close: the slide leaves the video at once, and the camera keeps running, untouched', closedVideo.light < 0.2 && (await waitFor(p, ([k, n]) => window[k]().frames > n + 10, [DEBUG, framesAtClose])), `${(closedVideo.light * 100).toFixed(1)}% light`);
   await p.evaluate(code);
   check('close: the bookmark then opens it afresh: one panel, open, no file, the drop zone', await waitFor(p, ([id, k]) => !!document.getElementById(id) && window[k]?.().open === true && window[k]().deck.state === 'empty' && window[k]().deck.file === '', [PANEL, DEBUG]) && (await p.locator(`#${PANEL}`).count()) === 1 && !(await box()).closed && /Drop a PowerPoint or Excel file here/.test(await panelText()));

@@ -4,7 +4,8 @@
 // part of the video. Files are read in this browser; nothing is uploaded.
 //
 // The card shows slides, or pasted text, or a pasted picture (clip.ts, paste-panel.ts): one at a time, the one last shown.
-// The hands do one thing: two fingers up on one hand move the card (deck-gestures.ts). Everything else (opening a file,
+// A caption (caption.ts) can sit beside it: a second, small text card with its own words and place.
+// The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). Everything else (opening a file,
 // showing and hiding, changing slide, zooming, the card's size and place, snapshots of part of a slide) is the mouse and the
 // keyboard, on the panel (panel.ts, deck-panel.ts).
 //
@@ -20,6 +21,7 @@ import { HandRig } from '../hands/rig.ts';
 import { installCamera } from './camera.ts';
 import type { Camera, Pipeline } from './camera.ts';
 import { Deck } from './deck.ts';
+import { Caption } from './caption.ts';
 import { DeckGestures } from './deck-gestures.ts';
 import type { DeckHands } from './deck-gestures.ts';
 import { HandModel } from './hand-model.ts';
@@ -74,6 +76,10 @@ import type { Panel, PanelInfo } from './panel.ts';
     const hands = new DeckGestures();
     let handMode: DeckHands['mode'] = 'off';
     const deck = new Deck(() => refresh(), reduce);
+    const caption = new Caption(() => refresh(), reduce);
+    /** The cards the hands can take hold of, in the order the gestures are told about them. */
+    const cards = [deck, caption] as const;
+    const anyVisible = (): boolean => deck.visible || caption.visible;
     const model = new HandModel();
     let lastPreview = 0;
     let detecting = false;
@@ -85,31 +91,32 @@ import type { Panel, PanelInfo } from './panel.ts';
 
     function applyHands(h: DeckHands): void {
       if (locked) return;
-      if (h.events.includes('resize')) deck.beginResize();
-      if (h.scale !== undefined) deck.resizeFromGrab(h.scale);
+      const target = cards[h.card ?? 0] ?? deck;
+      if (h.events.includes('resize')) target.beginResize();
+      if (h.scale !== undefined) target.resizeFromGrab(h.scale);
       if (h.mode !== handMode) {
         handMode = h.mode;
         refresh(); // the panel says when the hands are moving it, so a gesture that was not recognised can be told apart
       }
-      if (h.center) deck.moveTo(h.center, false);
+      if (h.center) target.moveTo(h.center, false);
     }
 
     function tick(now: number): void {
       rig.tick(now);
-      applyHands(hands.update(rig.frame(now), deck.card()));
+      applyHands(hands.update(rig.frame(now), [deck.card(), caption.card()]));
     }
 
     function feed(found: RawHandLike[]): void {
       if (closed) return;
       const now = performance.now();
       rig.push(now, found);
-      applyHands(hands.update(rig.frame(now), deck.card()));
+      applyHands(hands.update(rig.frame(now), [deck.card(), caption.card()]));
       if (found.length) handsAt = now;
     }
 
     /** A small copy of the frame goes to the hand model, a few times a second (more while hands are in view), one at a time. */
     function maybeDetect(p: Pipeline, frame: VideoFrame, now: number): void {
-      if (locked || !deck.visible || !model.ready || detecting || p !== camera.newest()) return; // the hands only matter while a slide is showing
+      if (locked || !anyVisible() || !model.ready || detecting || p !== camera.newest()) return; // the hands only matter while a slide is showing
       if (now - lastDetect < (now - handsAt < 1500 ? 66 : 200)) return;
       detecting = true;
       lastDetect = now;
@@ -157,7 +164,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       const now = performance.now();
       tick(now);
       maybeDetect(p, frame, now);
-      if (!deck.drawing()) {
+      if (!deck.drawing() && !caption.drawing()) {
         preview(frame, now);
         return frame; // nothing to draw: the frame goes through untouched
       }
@@ -167,7 +174,8 @@ import type { Panel, PanelInfo } from './panel.ts';
       }
       const ctx = p.ctx!;
       ctx.drawImage(frame, 0, 0, width, height);
-      deck.draw(ctx, width, height, now);
+      if (deck.drawing()) deck.draw(ctx, width, height, now);
+      if (caption.drawing()) caption.draw(ctx, width, height, now); // on top of the main card
       const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
       frame.close();
       preview(p.canvas, now);
@@ -222,6 +230,17 @@ import type { Panel, PanelInfo } from './panel.ts';
       stepSnapshot: (d) => deck.stepSnapshot(d),
       fullPicture: (i) => deck.fullPicture(i),
       smallPicture: (i) => deck.smallPicture(i),
+      caption: {
+        setText: (patch) => caption.setText(patch),
+        toggle: () => caption.toggle(),
+        hideIf: () => {
+          if (caption.visible) caption.hide();
+        },
+        place: (where) => caption.setPlace(where),
+        vplace: (where) => caption.setVPlace(where),
+        dragBy: (dx, dy) => caption.dragBy(dx, dy),
+        resizeShown: (f) => caption.resizeShown(f),
+      },
       close: () => close(),
       toggleLock: () => {
         locked = !locked;
@@ -243,13 +262,14 @@ import type { Panel, PanelInfo } from './panel.ts';
         stateName = 'warn';
         status = 'Waiting for your camera';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
-      } else if (deck.visible) {
+      } else if (anyVisible()) {
         const d = deck.info();
-        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : d.shown === 'text' ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
+        const main = !deck.visible ? 'Showing a caption' : d.shown === 'text' ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
+        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : deck.visible && caption.visible ? `${main} + caption` : main;
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready') status = 'Presenting (hands loading…)';
       }
-      return { state: stateName, status, hint, locked, deck: deck.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info(), caption: caption.info() };
     }
     function refresh(): void {
       if (!closed) panel.update(info());
@@ -264,6 +284,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       if (session === me) session = null; // from the next frame on, the camera's frames go through untouched
       window.clearInterval(timer);
       deck.dispose();
+      caption.dispose();
       model.close();
       panel.destroy();
     }
@@ -288,6 +309,10 @@ import type { Panel, PanelInfo } from './panel.ts';
             snapshots: d.snapshots, snapshot: d.snapshot, shown: d.shown,
           },
           text: { chars: d.text.text.length, font: d.text.font, align: d.text.align, size: d.text.size, sizeUsed: d.text.sizeUsed, fit: d.text.fit, ready: d.text.ready },
+          caption: (() => {
+            const c = caption.info();
+            return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
+          })(),
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },

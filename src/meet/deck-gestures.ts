@@ -12,6 +12,9 @@
 //                  relaxes a little does not change it
 //                  anything else -> it stays where it was left
 //
+// With two cards in the video (the main card and the caption), a move takes the card nearest the hand when it takes hold, and a
+// resize the card nearest the middle of the two pinches; that card stays the one held until the hands let go.
+//
 // Positions are the gestures' own: picture heights, x mirrored like the person's own preview, so the card follows the hand in
 // what the person sees.
 
@@ -44,6 +47,8 @@ export interface DeckCard {
   visible: boolean;
   center: Vec2;
   size: number;
+  /** Where it is drawn (gesture units: picture heights, x mirrored), to find the card nearest a hand. */
+  box?: { x: number; y: number; w: number; h: number };
 }
 
 export interface DeckHands {
@@ -54,6 +59,8 @@ export interface DeckHands {
   hand?: 'a' | 'b';
   /** Resizing: the card's size over its size when both hands took hold ('resize' in events marks that moment). */
   scale?: number;
+  /** Which of the cards passed in is moved or resized. */
+  card?: number;
   events: string[];
 }
 
@@ -65,9 +72,10 @@ export class DeckGestures {
   private twoFor = { a: 0, b: 0 };
   private twoGap = { a: 0, b: 0 };
   /** Moving: which hand, where it was when it took hold, and where the card was then. */
-  private grab: { hand: SideKey; from: Vec2; center: Vec2 } | null = null;
-  /** Resizing: the spread between the pinches when both took hold. */
+  private grab: { hand: SideKey; from: Vec2; center: Vec2; card: number } | null = null;
+  /** Resizing: the spread between the pinches when both took hold, and which card. */
   private squeeze: number | null = null;
+  private squeezed = 0;
 
   reset(): void {
     this.mode = 'off';
@@ -81,14 +89,37 @@ export class DeckGestures {
     return this.twoFor[side] >= DECK_TUNING.moveDwellS && this.twoGap[side] <= DECK_TUNING.moveGraceS;
   }
 
-  update(f: GestureFrame, card: DeckCard): DeckHands {
+  /** `cards`: the main card, or the main card and the caption. Only those with something in the video take part. */
+  update(f: GestureFrame, cards: DeckCard | DeckCard[]): DeckHands {
+    const list = Array.isArray(cards) ? cards : [cards];
     const events: string[] = [];
     const dt = this.lastT === null ? 0 : clamp((f.t - this.lastT) / 1000, 0, 0.25);
     this.lastT = f.t;
-    if (!card.ready || !card.visible) {
+    const live = (i: number): boolean => !!list[i] && list[i].ready && list[i].visible;
+    if (!list.some((_, i) => live(i))) {
       if (this.mode !== 'off') this.reset();
       return { mode: 'off', events };
     }
+    // the card held was taken out of the video: let go of it
+    if ((this.grab && !live(this.grab.card)) || (this.squeeze !== null && !live(this.squeezed))) {
+      this.grab = null;
+      this.squeeze = null;
+      this.mode = 'still';
+    }
+    const nearest = (p: Vec2): number => {
+      let best = -1;
+      let bestD = Infinity;
+      list.forEach((c, i) => {
+        if (!live(i)) return;
+        const b = c.box;
+        const d = b ? Math.hypot(Math.max(b.x - p.x, 0, p.x - (b.x + b.w)), Math.max(b.y - p.y, 0, p.y - (b.y + b.h))) : dist(p, c.center);
+        if (d <= bestD) { // a tie (the hand on both): the later card, drawn on top, wins
+          bestD = d;
+          best = i;
+        }
+      });
+      return best;
+    };
     if (this.mode === 'off') this.mode = 'still';
 
     for (const side of ['a', 'b'] as const) {
@@ -107,22 +138,24 @@ export class DeckGestures {
       const spread = Math.max(dist(f.a.pos, f.b.pos), DECK_TUNING.minSpread);
       if (this.mode !== 'resize' || this.squeeze === null) {
         this.squeeze = spread;
+        this.squeezed = nearest({ x: (f.a.pos.x + f.b.pos.x) / 2, y: (f.a.pos.y + f.b.pos.y) / 2 });
         this.grab = null;
         events.push('resize');
       }
       this.mode = 'resize';
       const r = spread / this.squeeze;
       const dz = 1 + DECK_TUNING.resizeDeadZone;
-      return { mode: this.mode, scale: r > dz ? r / dz : r < 1 / dz ? r * dz : 1, events };
+      return { mode: this.mode, scale: r > dz ? r / dz : r < 1 / dz ? r * dz : 1, card: this.squeezed, events };
     }
-    if (this.mode === 'resize' && both) return { mode: this.mode, events }; // a hand lost for a moment: hold still
+    if (this.mode === 'resize' && both) return { mode: this.mode, card: this.squeezed, events }; // a hand lost for a moment: hold still
     this.squeeze = null;
     const mover: SideKey | null = both ? null : this.twoOk('a') && !f.b.pinched ? 'a' : this.twoOk('b') && !f.a.pinched ? 'b' : null;
     const keep = this.mode === 'move' && this.grab && mover === this.grab.hand;
 
     if ((keep || mover) && mover && f[mover].tracked) {
       if (!keep || !this.grab) {
-        this.grab = { hand: mover, from: { ...f[mover].pos }, center: { ...card.center } };
+        const i = nearest(f[mover].pos);
+        this.grab = { hand: mover, from: { ...f[mover].pos }, center: { ...list[i].center }, card: i };
         events.push('move');
       }
       this.mode = 'move';
@@ -130,12 +163,12 @@ export class DeckGestures {
         // The pose is not showing on this frame: a flicker of the tracker, or the fingers coming down. Hold still but keep the
         // grab: if the fingers come back within the grace time, the card carries on from the same grab (no travel is lost);
         // if they do not, the grace runs out and it lets go, so a hand moving away as the fingers drop does not drag it.
-        return { mode: this.mode, hand: mover, events };
+        return { mode: this.mode, hand: mover, card: this.grab.card, events };
       }
       const g = this.grab;
       const p = f[mover].pos;
       const center = { x: g.center.x + (p.x - g.from.x) * DECK_TUNING.moveGain, y: g.center.y + (p.y - g.from.y) * DECK_TUNING.moveGain };
-      return { mode: this.mode, center, hand: mover, events };
+      return { mode: this.mode, center, hand: mover, card: g.card, events };
     }
 
     if (this.mode === 'move' || this.mode === 'resize') events.push('still');

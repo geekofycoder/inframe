@@ -1,10 +1,12 @@
-// The Text and Picture tabs of the Meet panel. Text: a box to paste or type into, a font, a size, a small preview of the card.
+// The Text, Caption and Picture tabs of the Meet panel. Caption is the Text tab again, for the second, small text card
+// (caption.ts), with Top, Middle and Bottom as well as Left, Centre and Right. Text: a box to paste or type into, a font, a size, a small preview of the card.
 // Picture: paste a screenshot or a copied image (or drop or choose one), a thumbnail with a box round the part in the video
 // (drag it, scroll to zoom), the zoom and the card's size. Both: place the card, show it or hide it. A paste only fills the tab;
 // "Show in my video" puts it in the video, as a clipboard can hold something private. Built with the DOM's own calls (Meet
 // requires Trusted Types). Pastes and drops reach these through panel.ts, which listens on the panel only.
 
-import type { DeckInfo, Place } from './deck.ts';
+import type { DeckInfo, Place, TextInfo } from './deck.ts';
+import type { VPlace } from './caption.ts';
 import { availableFonts, TEXT_SIZE } from './clip.ts';
 import type { TextAlign } from './clip.ts';
 
@@ -21,6 +23,24 @@ export interface PasteActions {
   pictureHome(): void;
   size(s: number): void;
   place(p: Place): void;
+}
+
+/** What a text card's tab can do: the main card's Text tab, or the Caption tab. */
+export interface TextCardActions {
+  setText(patch: { text?: string; font?: string; size?: number; align?: TextAlign }): void;
+  toggle(): void;
+  /** Takes this text out of the video if it is in it (a paste into its box waits for Show). */
+  hideIf(): void;
+  place(p: Place): void;
+  vplace?(v: VPlace): void;
+}
+
+/** What a text tab shows: its words and settings, whether they are in the video, and where the card is pinned. */
+export interface TextView {
+  text: TextInfo;
+  on: boolean;
+  place: Place | null;
+  vplace?: VPlace | null;
 }
 
 export interface TabSection {
@@ -49,17 +69,18 @@ function button(text: string, className: string, onClick: () => void, label?: st
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PASTE_KEY = isMac ? '⌘V' : 'Ctrl+V';
 
-/** Left, Centre and Right, as on the Slides tab. */
-function placeRow(actions: PasteActions): { row: HTMLElement; update(place: Place | null): void } {
-  const buttons = new Map<Place, HTMLButtonElement>();
+/** Left, Centre and Right, as on the Slides tab (or Top, Middle and Bottom). */
+function placeRow<T extends string>(choose: (p: T) => void, options: readonly (readonly [string, T])[] = [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as unknown as [string, T][], label = 'Place'): { row: HTMLElement; update(place: T | null): void } {
+  const buttons = new Map<T, HTMLButtonElement>();
   const places = el('div', 'row');
-  for (const [text, p] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
-    const b = button(text, 'small', () => actions.place(p));
+  for (const [text, p] of options) {
+    const b = button(text, 'small', () => choose(p));
+    if (label === 'Place') b.title = `${text} as you see yourself in Meet`;
     buttons.set(p, b);
     places.append(b);
   }
   const row = el('div', 'field');
-  row.append(el('span', undefined, 'Place'), places);
+  row.append(el('span', undefined, label), places);
   return {
     row,
     update(place) {
@@ -77,18 +98,24 @@ function focusedIn(node: Node): Element | null {
 
 // ------------------------------------------------------------------ Text
 
-export interface TextSection extends TabSection {
+export interface TextSection {
+  section: HTMLElement;
+  update(view: TextView): void;
+  onKey(e: KeyboardEvent): boolean;
+  destroy(): void;
   /** Text pasted or dropped on the panel: it replaces what is in the box. */
   fill(text: string): void;
   box: HTMLTextAreaElement;
 }
 
-export function createTextSection(actions: PasteActions): TextSection {
+/** The Text tab, or with `caption` the Caption tab (a shorter box, and Top, Middle and Bottom). */
+export function createTextSection(actions: TextCardActions, caption = false): TextSection {
   const section = el('div', 'deck');
   const box = el('textarea', 'text-box');
-  box.rows = 4;
-  box.placeholder = `Paste (${PASTE_KEY}) or type text here`;
-  box.setAttribute('aria-label', 'Text to show in your video');
+  box.rows = caption ? 2 : 4;
+  box.placeholder = caption ? 'Type a caption, such as: Revenue up 12% this quarter' : `Paste (${PASTE_KEY}) or type text here`;
+  box.setAttribute('aria-label', caption ? 'Caption to show in your video' : 'Text to show in your video');
+  if (caption) box.classList.add('short');
   box.spellcheck = true;
   let pending = 0;
   const send = (): void => {
@@ -148,19 +175,24 @@ export function createTextSection(actions: PasteActions): TextSection {
   }
   const alignRow = el('div', 'field');
   alignRow.append(el('span', undefined, 'Align'), aligns);
-  const place = placeRow(actions);
-  const main = button('Show in my video', 'main', () => {
+  const place = placeRow<Place>((p) => actions.place(p));
+  const vplace = placeRow<VPlace>((v) => actions.vplace?.(v), [['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom']], '');
+  vplace.row.querySelector('span')!.setAttribute('aria-hidden', 'true');
+  const main = button(caption ? 'Show caption' : 'Show in my video', 'main', () => {
     if (pending) send();
-    actions.toggleText();
+    actions.toggle();
   });
   const clear = button('Clear', 'link', () => {
     box.value = '';
     send();
   });
-  const who = el('span', 'file-name', 'Only you see the text until you show it.');
+  const thing = caption ? 'caption' : 'text';
+  const who = el('span', 'file-name', `Only you see the ${thing} until you show it.`);
   const foot = el('div', 'file-row');
   foot.append(who, clear);
-  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row, main, foot);
+  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row);
+  if (caption) section.append(vplace.row);
+  section.append(main, foot);
 
   let drawn: ImageBitmap | null = null;
   function drawPreview(pic: ImageBitmap | null): void {
@@ -192,8 +224,8 @@ export function createTextSection(actions: PasteActions): TextSection {
       box.value = text;
       send();
     },
-    update(info) {
-      const t = info.text;
+    update(view) {
+      const t = view.text;
       const focused = focusedIn(section);
       if (focused !== box && !pending && box.value !== t.text) box.value = t.text;
       if (focused !== font && font.value !== t.font) font.value = t.font;
@@ -209,20 +241,21 @@ export function createTextSection(actions: PasteActions): TextSection {
       if (t.fit === 'cut') notes.push('Too long to fit: only the start is shown. Show less text, or make it smaller.');
       fit.textContent = notes.join(' ');
       fit.hidden = !notes.length;
-      place.update(info.place);
-      const on = info.visible && info.shown === 'text';
-      main.textContent = on ? 'Hide from my video' : 'Show in my video';
+      place.update(view.place);
+      vplace.update(view.vplace ?? null);
+      const on = view.on;
+      main.textContent = caption ? (on ? 'Hide caption' : 'Show caption') : on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));
       main.disabled = !t.ready && !on;
-      who.textContent = on ? 'Everyone in the call sees this text.' : 'Only you see the text until you show it.';
+      who.textContent = on ? `Everyone in the call sees this ${thing}.` : `Only you see the ${thing} until you show it.`;
     },
     onKey(e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return false;
       const keys: Record<string, () => void> = {
         ArrowUp: () => actions.setText({ size: Number(size.value) * 1.08 }),
         ArrowDown: () => actions.setText({ size: Number(size.value) / 1.08 }),
-        p: () => actions.toggleText(),
-        P: () => actions.toggleText(),
+        p: () => actions.toggle(),
+        P: () => actions.toggle(),
       };
       const k = keys[e.key];
       if (!k) return false;
@@ -285,7 +318,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   size.addEventListener('input', () => actions.size(Number(size.value)));
   const sizeRow = el('label', 'field');
   sizeRow.append(el('span', undefined, 'Size'), size);
-  const place = placeRow(actions);
+  const place = placeRow<Place>((p) => actions.place(p));
   const main = button('Show in my video', 'main', () => actions.togglePicture());
   const name = el('span', 'file-name');
   const fileRow = el('div', 'file-row');
