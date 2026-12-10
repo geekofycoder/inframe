@@ -218,7 +218,7 @@ try {
   await p.keyboard.press('ArrowRight');
   check('keys: with the focus elsewhere in Meet, the arrow keys do not change the slide', (await dbg()).index === 0 && (await debug()).keys === false);
   await sr((r) => r.querySelector('.panel').focus());
-  check('keys: clicking the panel turns its keys on, and the title bar says so', (await debug()).keys === true && (await sr((r) => getComputedStyle(r.querySelector('.keys')).display)) !== 'none');
+  check('keys: clicking the panel turns its keys on, and the panel\'s edge lights up in the accent colour', (await debug()).keys === true && (await sr((r) => getComputedStyle(r.querySelector('.panel')).boxShadow)).includes('138, 180, 248'));
   await p.keyboard.press('ArrowRight');
   await p.keyboard.press('ArrowRight');
   check('keys: → goes to the next slide (twice: the third slide)', (await dbg()).index === 2);
@@ -571,7 +571,7 @@ try {
   const slideNow = (await dbg()).card;
   const slidePart = await region({ x: slideNow.x, y: slideNow.y, w: slideNow.w, h: Math.min(slideNow.h, cc.y - slideNow.y) * 0.8 });
   check('beside: the text starts at the bottom, in the middle, a white card with dark writing; the slide is still in the video above it', Math.abs(mid(cc).x - 640) < 12 && cc.y + cc.h > 0.9 * 720 && ccInk.light > 0.5 && ccInk.ink.n > 80 && slidePart.light > 0.4, `text at ${Math.round(mid(cc).x)},${Math.round(cc.y)} ${Math.round(cc.w)}x${Math.round(cc.h)}, ${(ccInk.light * 100).toFixed(0)}% light, ink ${ccInk.ink.n}; slide ${(slidePart.light * 100).toFixed(0)}% light`);
-  check('beside: two tabs show a dot (Slides and Text), and the panel says both are in', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides,Text' && /\+ text/.test(await status()), await status());
+  check('beside: the two tabs that are in the video (Slides and Text) are picked out', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides,Text');
   await shot('text-and-slide');
   // the hands: two fingers on the text move the text, not the slide
   const slideAt = mid((await dbg()).card);
@@ -660,7 +660,7 @@ try {
   const scard = (await dbg()).card;
   const sr1 = await region(scard, colours);
   check('screen: it is in the video the right way round (the red half on the left), in the window\'s shape (1280 x 800), with no label', sr1.red.n > 1000 && sr1.blue.n > 1000 && sr1.red.x < sr1.blue.x && Math.abs(scard.w / scard.h - 1.6) < 0.03, JSON.stringify({ red: sr1.red, blue: sr1.blue, shape: (scard.w / scard.h).toFixed(3) }));
-  check('screen: the status says so, and the Screen tab has the dot', /your screen/.test(await status()) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Screen', await status());
+  check('screen: the Screen tab is picked out as the one in the video', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Screen');
   await sr((r) => r.querySelector('.panel').focus());
   await p.keyboard.press('+');
   await p.keyboard.press('+');

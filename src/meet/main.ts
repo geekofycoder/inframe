@@ -258,7 +258,7 @@ import type { Panel, PanelInfo } from './panel.ts';
     });
 
     function info(): PanelInfo {
-      let status = 'Ready';
+      let status = ''; // quiet unless there is something to say: a lock, a hand at work, a problem
       let stateName: PanelInfo['state'] = 'live';
       let hint = '';
       if (!camera.supported) {
@@ -270,11 +270,9 @@ import type { Panel, PanelInfo } from './panel.ts';
         status = 'Waiting for your camera';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
       } else if (anyVisible()) {
-        const d = deck.info();
-        const main = !deck.visible ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : d.shown === 'screen' ? 'Showing your screen' : 'Presenting';
-        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : deck.visible && text.visible ? `${main} + text` : main;
+        status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : '';
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
-        else if (model.state !== 'ready') status = 'Presenting (hands loading…)';
+        else if (model.state !== 'ready' && !status) status = 'Hands loading…';
       }
       return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info() };
     }

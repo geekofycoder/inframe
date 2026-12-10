@@ -57,7 +57,7 @@ export function renderInstructions(root: HTMLElement): void {
 
       <section class="block">
         <h2>Text and pictures</h2>
-        <p>Besides slides, the panel has a Text tab, a Picture tab and a Screen tab. The main card shows the slide, the picture or a window you share: whatever you last pressed Show in my video for. Text is its own card, beside it or alone. The cards stay where you put them, and a dot on a tab marks what is showing.</p>
+        <p>Besides slides, the panel has a Text tab, a Picture tab and a Screen tab. The main card shows the slide, the picture or a window you share: whatever you last pressed Show in my video for. Text is its own card, beside it or alone. The cards stay where you put them, and a tab turns blue while what it holds is in your video.</p>
         <dl>
           <dt>Text</dt>
           <dd>Paste or type text in the box, choose a font, a size and an alignment, then press Show in my video. It appears on its own white card with dark writing, at the bottom in the middle at first (Left, Centre, Right and Top, Middle, Bottom move it), and changes as you change it. Long text is made smaller to fit the video. Only plain text is kept: bold, colours and bullets are dropped, line breaks are kept.</dd>
@@ -72,7 +72,7 @@ export function renderInstructions(root: HTMLElement): void {
       <section class="block">
         <h2>Mouse, keys and hands</h2>
         <ul>
-          <li>Keys work when you have clicked on the panel (a "Keys on" badge shows in its title bar), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
+          <li>Keys work when you have clicked on the panel (its edge lights up blue while the keys are on), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
           <li>The mouse: drag the slide on the What others see picture to put it anywhere, and scroll on it to resize it. Left, Centre and Right put it at a side.</li>
           <li>Your hand: hold up two fingers (index and middle) and move your hand; the card follows, whether it shows a slide, text or a picture; with text in the video too, your hand takes the card nearest it. Lower the fingers to let go. Pinch with both hands and spread them apart to make the card bigger, or bring them together to make it smaller (with text, the text gets bigger or smaller).</li>
           <li>Lock my gestures, on the panel (or L), stops your hands moving or resizing the card, so talking with your hands never shifts it. Press Unlock my gestures to use them again.</li>

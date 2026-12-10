@@ -22,18 +22,16 @@ export interface ScreenActions {
 export function createScreenSection(actions: ScreenActions): TabSection {
   const section = el('div', 'deck');
   const message = el('p', 'hint');
+  message.setAttribute('role', 'status');
   message.hidden = true;
 
   const start = el('div', 'drop');
+  const share = button('Share a window', 'main', () => actions.screenStart());
   start.append(
     el('p', 'drop-title', 'Share a window into your video'),
-    el('p', 'drop-text', 'Pick a window or a browser tab. Its live picture appears on a card beside you, for everyone in the call, once you press Show in my video. Nothing is recorded or uploaded.'),
-    el('p', 'drop-text', 'Do not pick the browser window that holds this call: it would show your video back inside itself.'),
+    share,
+    el('p', 'drop-text', 'Pick a window or tab other than the one that holds this call, or it would show itself. Nothing is shown until you press Show.'),
   );
-  const startRow = el('div', 'row');
-  const share = button('Share a window', 'main', () => actions.screenStart());
-  startRow.append(share);
-  start.append(startRow);
 
   const zt = createZoomThumb({ centreOn: (x, y) => actions.screenCentreOn(x, y), zoomBy: (f, at) => actions.screenZoomBy(f, at) }, 'Drag the box to move round the window. Scroll to zoom.');
   const zoom = el('input');
@@ -60,10 +58,13 @@ export function createScreenSection(actions: ScreenActions): TabSection {
   const stop = button('Stop sharing', 'link', () => actions.screenStop());
   const fileRow = el('div', 'file-row');
   fileRow.append(name, stop);
-  const note = el('p', 'note', 'Small text looks soft in the video: zoom into the part that matters.');
   const live = el('div', 'ready');
   live.hidden = true;
-  live.append(zt.box, zoomRow, sizeRow, place.row, main, fileRow, note);
+  const adjust = el('div', 'adjust');
+  adjust.append(sizeRow, place.row);
+  const look = el('div', 'view');
+  look.append(zt.box, zoomRow);
+  live.append(look, main, adjust, fileRow);
   section.append(message, start, live);
 
   let state: DeckInfo['screen']['state'] = 'idle';

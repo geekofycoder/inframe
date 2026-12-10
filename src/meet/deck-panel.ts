@@ -5,6 +5,8 @@
 
 import type { DeckInfo, Mode, Place } from './deck.ts';
 import type { Rect } from '../sheet/types.ts';
+import { icon } from './icons.ts';
+import { ACCENT } from './theme.ts';
 
 export interface DeckActions {
   openFile(file: File): void;
@@ -78,9 +80,10 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   });
   const drop = el('div', 'drop');
   const dropRow = el('div', 'row');
-  dropRow.append(button('Choose a file', 'small', () => input.click()), button('Sample deck', 'small', () => actions.openSample('deck')), button('Sample dashboard', 'small', () => actions.openSample('dashboard')));
-  drop.append(el('p', 'drop-title', 'Drop a PowerPoint or Excel file here'), el('p', 'drop-text', 'Each slide (or sheet) can be shown beside you in your video. The file is read in this browser and is not uploaded.'), dropRow);
+  dropRow.append(button('Sample deck', 'link', () => actions.openSample('deck')), button('Sample dashboard', 'link', () => actions.openSample('dashboard')));
+  drop.append(el('p', 'drop-title', 'Drop a PowerPoint or Excel file here'), button('Choose a file', 'main', () => input.click()), dropRow, el('p', 'drop-text', 'Opens in this browser. Nothing is uploaded.'));
   const message = el('p', 'hint');
+  message.setAttribute('role', 'status');
   message.hidden = true;
 
   // ---- a file is open
@@ -92,8 +95,10 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   modes.setAttribute('aria-label', 'What to show');
   modes.append(modeEntire, modeSpecific);
 
-  const prev = button('‹', 'small nav-btn', () => actions.prev(), 'Previous');
-  const next = button('›', 'small nav-btn', () => actions.next(), 'Next');
+  const prev = button('', 'small nav-btn', () => actions.prev(), 'Previous');
+  const next = button('', 'small nav-btn', () => actions.next(), 'Next');
+  prev.append(icon('prev', 14));
+  next.append(icon('next', 14));
   const where = el('span', 'slide-name');
   where.setAttribute('aria-live', 'polite');
   const nav = el('div', 'nav');
@@ -116,16 +121,15 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const zoomRow = el('label', 'field');
   zoomRow.append(el('span', undefined, 'Zoom'), zoom);
   const entireView = el('div', 'view');
-  entireView.append(thumbBox, zoomRow); // no chart buttons (removed at the user's request, 9 Dec 2026)
+  entireView.append(thumbBox); // no chart buttons (removed at the user's request, 9 Dec 2026); Zoom sits with Size and Place
 
   // Specific: the snapshots, as a strip
   const strip = el('div', 'strip');
   strip.setAttribute('role', 'list');
-  const empty = el('p', 'note', 'No snapshots yet. Take one: box the part of a slide you want, then present it.');
+  const empty = el('p', 'note', 'No snapshots yet. Box the part of a slide you want, then present it.');
   const specificView = el('div', 'view');
-  specificView.append(strip, empty);
-
   const snap = button('Take a snapshot', 'small wide', () => openPicker(last?.index ?? 0), 'Take a snapshot of part of a slide (S)');
+  specificView.append(strip, empty, snap);
 
   const size = el('input');
   size.type = 'range';
@@ -137,7 +141,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const sizeRow = el('label', 'field');
   sizeRow.append(el('span', undefined, 'Size'), size);
   const placeButtons = new Map<Place, HTMLButtonElement>();
-  const places = el('div', 'row');
+  const places = el('div', 'group');
   for (const [text, p] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
     const b = button(text, 'small', () => actions.place(p));
     placeButtons.set(p, b);
@@ -152,7 +156,9 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   fileRow.append(fileName, button('Change file', 'link', () => input.click()));
   const notes = el('p', 'note');
 
-  ready.append(modes, nav, entireView, specificView, snap, sizeRow, placeRow, main, fileRow, notes);
+  const adjust = el('div', 'adjust');
+  adjust.append(zoomRow, sizeRow, placeRow);
+  ready.append(modes, nav, entireView, specificView, main, adjust, fileRow, notes);
   ready.hidden = true; // until a file is open (and so the panel is short from the start)
   section.append(input, message, drop, ready);
 
@@ -232,7 +238,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       ctx.drawImage(info.picture, 0, 0, cw, ch);
     } else {
       thumbFor = ''; // draw again when the picture arrives
-      ctx.fillStyle = '#6b6878';
+      ctx.fillStyle = '#6b7078';
       ctx.font = `${12 * dpr}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -250,7 +256,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       ctx.rect(box.x, box.y, box.w, box.h);
       ctx.fill('evenodd');
     }
-    ctx.strokeStyle = '#46c2b4';
+    ctx.strokeStyle = ACCENT;
     ctx.lineWidth = 2 * dpr;
     ctx.strokeRect(box.x + dpr, box.y + dpr, Math.max(2, box.w - 2 * dpr), Math.max(2, box.h - 2 * dpr));
   }
@@ -293,7 +299,8 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
           });
         }
         show.append(canvas, el('span', 'snap-num', String(i + 1)));
-        const remove = button('×', 'snap-del', () => actions.removeSnapshot(i), `Delete snapshot ${i + 1}`);
+        const remove = button('', 'snap-del', () => actions.removeSnapshot(i), `Delete snapshot ${i + 1}`);
+        remove.append(icon('close', 10));
         item.classList.toggle('on', info.snapshot === i);
         item.append(show, remove);
         return item;
@@ -309,10 +316,13 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   overlay.setAttribute('aria-label', 'Take a snapshot');
   overlay.tabIndex = -1;
   const pickerCard = el('div', 'picker-card');
-  const pPrev = button('‹', 'small nav-btn', () => pickerGo(pickSlide - 1), 'Previous slide');
-  const pNext = button('›', 'small nav-btn', () => pickerGo(pickSlide + 1), 'Next slide');
+  const pPrev = button('', 'small nav-btn', () => pickerGo(pickSlide - 1), 'Previous slide');
+  const pNext = button('', 'small nav-btn', () => pickerGo(pickSlide + 1), 'Next slide');
+  pPrev.append(icon('prev', 14));
+  pNext.append(icon('next', 14));
   const pName = el('span', 'slide-name');
-  const pClose = button('×', 'icon', () => closePicker(), 'Close');
+  const pClose = button('', 'icon', () => closePicker(), 'Close');
+  pClose.append(icon('close', 14));
   const pHead = el('div', 'picker-head');
   pHead.append(el('span', 'picker-title', 'Take a snapshot'), pPrev, pName, pNext, pClose);
   const stage = el('div', 'stage');
@@ -514,11 +524,12 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       modeEntire.setAttribute('aria-pressed', String(!specific));
       modeSpecific.setAttribute('aria-pressed', String(specific));
       entireView.hidden = specific;
+      zoomRow.hidden = specific;
       specificView.hidden = !specific;
       empty.hidden = info.snapshots.length > 0;
       if (specific) {
         const k = info.snapshot;
-        where.textContent = k >= 0 ? `Snapshot ${k + 1} of ${info.snapshots.length} · ${s.name}` : info.snapshots.length ? 'Pick a snapshot' : 'No snapshots yet';
+        where.textContent = k >= 0 ? `Snapshot ${k + 1} of ${info.snapshots.length}` : info.snapshots.length ? 'Pick a snapshot' : 'No snapshots yet';
         prev.disabled = next.disabled = info.snapshots.length < 2 && k >= 0;
         drawStrip(info);
       } else {

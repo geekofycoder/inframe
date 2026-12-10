@@ -38,8 +38,8 @@ On any other site the bookmark only says that it works in Google Meet.
 ### Text and pictures
 
 The panel has four tabs: **Slides**, **Text**, **Picture** and **Screen**. The main card shows slides, a picture or a shared window, whatever you last
-pressed **Show in my video** for; it keeps its place. **Text** is its own card, alone or beside the slide or picture; a dot on
-each tab marks what is showing (so up to two dots).
+pressed **Show in my video** for; it keeps its place. **Text** is its own card, alone or beside the slide or picture; a tab's name
+turns blue while what it holds is in your video (so up to two tabs).
 
 - **Text**: paste or type in the box, choose a font (Arial, Verdana, Trebuchet MS, Georgia, Times New Roman, Courier New, Comic
   Sans MS: those this browser has), a size and an alignment, then **Show in my video**. It shows on its own card beside the
@@ -65,7 +65,7 @@ each tab marks what is showing (so up to two dots).
 
 ### Keys, mouse and hands
 
-- **Keys**, only while the panel has focus (click on it; a "Keys on" badge shows in the title bar), so typing in Meet's chat never
+- **Keys**, only while the panel has focus (click on it; its edge lights up blue while the keys are on), so typing in Meet's chat never
   changes a slide: ← → next and previous slide (in Specific mode, snapshot), ↑ ↓ card bigger and smaller, + − zoom, 0 the whole
   slide, P show or hide, S take a snapshot, E switch Entire and Specific. On the Text tab ↑ ↓ change the text's size; on the
   Picture tab + − 0 zoom it. Typing in the text box only types. In the picker: ← → slide, Enter present, Escape cancel.
@@ -135,7 +135,7 @@ colours, bars sorted top to bottom, a gradient, a table's style, a crop, a rotat
 text settings at PowerPoint's 18 pt; a dark colour map; telling .pptx from .xlsx).
 
 `npm run test:browser`: the page and its bookmark; the bookmark's note on an ordinary site; that the private test deck is not in the
-build; that `meet.js` has nothing Meet's rules refuse; and on the Meet stand-in: the panel (drag, fold, edges, keys on the title bar,
+build; that `meet.js` has nothing Meet's rules refuse; and on the Meet stand-in: the panel (drag, fold, edges, keys lighting the panel's edge,
 position after a reload), the camera stand-in and MediaPipe on the page's thread, the sample deck in the sent video (its shape, the
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two

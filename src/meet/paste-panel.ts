@@ -10,6 +10,8 @@ import type { DeckInfo, Place } from './deck.ts';
 import type { TextInfo, VPlace } from './text-card.ts';
 import { availableFonts, TEXT_SIZE } from './clip.ts';
 import type { TextAlign } from './clip.ts';
+import { icon } from './icons.ts';
+import { ACCENT } from './theme.ts';
 
 export interface PasteActions {
   /** Takes the card out of the video if it shows this: new pasted content waits for Show. */
@@ -71,7 +73,7 @@ const PASTE_KEY = isMac ? '⌘V' : 'Ctrl+V';
 /** Left, Centre and Right, as on the Slides tab (or Top, Middle and Bottom). */
 export function placeRow<T extends string>(choose: (p: T) => void, options: readonly (readonly [string, T])[] = [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as unknown as [string, T][], label = 'Place'): { row: HTMLElement; update(place: T | null): void } {
   const buttons = new Map<T, HTMLButtonElement>();
-  const places = el('div', 'row');
+  const places = el('div', 'group');
   for (const [text, p] of options) {
     const b = button(text, 'small', () => choose(p));
     if (label === 'Place') b.title = `${text} as you see yourself in Meet`;
@@ -111,7 +113,7 @@ export function createTextSection(actions: TextCardActions): TextSection {
   const section = el('div', 'deck');
   const box = el('textarea', 'text-box');
   box.rows = 3;
-  box.placeholder = `Paste (${PASTE_KEY}) or type text here`;
+  box.placeholder = `Paste (${PASTE_KEY}) or type text here…`;
   box.setAttribute('aria-label', 'Text to show in your video');
   box.spellcheck = true;
   let pending = 0;
@@ -139,8 +141,6 @@ export function createTextSection(actions: TextCardActions): TextSection {
   }
   font.addEventListener('change', () => actions.setText({ font: font.value }));
   for (const type of ['keydown', 'keyup', 'keypress'] as const) font.addEventListener(type, (e) => e.stopPropagation());
-  const fontRow = el('label', 'field');
-  fontRow.append(el('span', undefined, 'Font'), font);
 
   const size = el('input');
   size.type = 'range';
@@ -164,14 +164,16 @@ export function createTextSection(actions: TextCardActions): TextSection {
   fit.hidden = true;
   // where the lines sit in the card, as Instagram captions: left, centre (the start) or right
   const alignButtons = new Map<TextAlign, HTMLButtonElement>();
-  const aligns = el('div', 'row');
+  const aligns = el('div', 'group icons');
   for (const [label, a] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
-    const b = button(label, 'small', () => actions.setText({ align: a }), `Align the text ${label.toLowerCase()}`);
+    const b = button('', 'small', () => actions.setText({ align: a }), `Align the text ${label.toLowerCase()}`);
+    b.title = `Align ${label.toLowerCase()}`;
+    b.append(icon(`align-${a}` as 'align-left', 14));
     alignButtons.set(a, b);
     aligns.append(b);
   }
-  const alignRow = el('div', 'field');
-  alignRow.append(el('span', undefined, 'Align'), aligns);
+  const look = el('div', 'tools');
+  look.append(font, aligns);
   const place = placeRow<Place>((p) => actions.place(p));
   const vplace = placeRow<VPlace>((v) => actions.vplace(v), [['Top', 'top'], ['Middle', 'middle'], ['Bottom', 'bottom']], '');
   vplace.row.querySelector('span')!.setAttribute('aria-hidden', 'true');
@@ -183,10 +185,11 @@ export function createTextSection(actions: TextCardActions): TextSection {
     box.value = '';
     send();
   });
-  const who = el('span', 'file-name', 'Only you see the text until you show it.');
-  const foot = el('div', 'file-row');
-  foot.append(who, clear);
-  section.append(box, fontRow, sizeRow, alignRow, preview, fit, place.row, vplace.row, main, foot);
+  const foot = el('div', 'file-row end');
+  foot.append(clear);
+  const adjust = el('div', 'adjust');
+  adjust.append(place.row, vplace.row);
+  section.append(box, look, sizeRow, preview, fit, main, adjust, foot);
 
   let drawn: ImageBitmap | null = null;
   function drawPreview(pic: ImageBitmap | null): void {
@@ -241,7 +244,7 @@ export function createTextSection(actions: TextCardActions): TextSection {
       main.textContent = on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));
       main.disabled = !t.ready && !on;
-      who.textContent = on ? 'Everyone in the call sees this text.' : 'Only you see the text until you show it.';
+      foot.hidden = !t.text;
     },
     onKey(e) {
       if (e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -371,7 +374,7 @@ export function createZoomThumb(actions: { centreOn(x: number, y: number): void;
       ctx.rect(b.x, b.y, b.w, b.h);
       ctx.fill('evenodd');
     }
-    ctx.strokeStyle = '#46c2b4';
+    ctx.strokeStyle = ACCENT;
     ctx.lineWidth = 2 * dpr;
     ctx.strokeRect(b.x + dpr, b.y + dpr, Math.max(2, b.w - 2 * dpr), Math.max(2, b.h - 2 * dpr));
   }
@@ -394,13 +397,12 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   const drop = el('div', 'drop');
   const shot = isMac ? '⌘⌃⇧4 copies part of your screen' : 'Windows key+Shift+S copies part of your screen';
   drop.append(
-    el('p', 'drop-title', 'Paste a screenshot or picture here'),
-    el('p', 'drop-text', `Click here and press ${PASTE_KEY}, or drop a picture. ${shot}. It stays in this browser and is not saved.`),
+    el('p', 'drop-title', 'Paste a screenshot or picture'),
+    button('Choose a picture', 'main', () => input.click()),
+    el('p', 'drop-text', `${PASTE_KEY} to paste, or drop one here. ${shot}.`),
   );
-  const dropRow = el('div', 'row');
-  dropRow.append(button('Choose a picture', 'small', () => input.click()));
-  drop.append(dropRow);
   const message = el('p', 'hint');
+  message.setAttribute('role', 'status');
   message.hidden = true;
 
   const zt = createZoomThumb({ centreOn: (x, y) => actions.pictureCentreOn(x, y), zoomBy: (f, at) => actions.pictureZoomBy(f, at) }, 'Drag the box to move round the picture. Scroll to zoom.');
@@ -430,7 +432,11 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   fileRow.append(name, button('Change picture', 'link', () => input.click()));
   const ready = el('div', 'ready');
   ready.hidden = true;
-  ready.append(thumbBox, zoomRow, sizeRow, place.row, main, fileRow);
+  const adjust = el('div', 'adjust');
+  adjust.append(sizeRow, place.row);
+  const look = el('div', 'view');
+  look.append(thumbBox, zoomRow);
+  ready.append(look, main, adjust, fileRow);
   section.append(input, message, drop, ready);
 
   let last: DeckInfo['pic'] | null = null;
