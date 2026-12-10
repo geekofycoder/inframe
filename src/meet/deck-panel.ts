@@ -6,7 +6,7 @@
 import type { DeckInfo, Mode, Place } from './deck.ts';
 import type { Rect } from '../sheet/types.ts';
 import { icon } from './icons.ts';
-import { ACCENT } from './theme.ts';
+import { createZoomThumb, shapeRow } from './paste-panel.ts';
 
 export interface DeckActions {
   openFile(file: File): void;
@@ -17,10 +17,13 @@ export interface DeckActions {
   goTo(i: number): void;
   home(): void;
   chart(i: number): void;
-  zoomTo(z: number): void;
+  zoomTo(z: number, at?: { x: number; y: number }): void;
   zoomBy(factor: number, at?: { x: number; y: number }): void;
   centreOn(x: number, y: number): void;
   size(s: number): void;
+  shape(s: number | null): void;
+  /** Lets go of Left, Centre and Right (the card is about to be resized from its middle with the mouse). */
+  unpin(): void;
   place(p: Place): void;
   /** Move the card by a share of the frame's width and height (dragging it on the preview). */
   dragBy(dx: number, dy: number): void;
@@ -59,9 +62,6 @@ function button(text: string, className: string, onClick: () => void, label?: st
   b.addEventListener('click', onClick);
   return b;
 }
-
-const THUMB_W = 262;
-const THUMB_MAX_H = 160;
 
 /** `overlayRoot` is where the snapshot picker goes (the panel's shadow root), so it can cover the window. */
 export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot): DeckSection {
@@ -104,13 +104,10 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const nav = el('div', 'nav');
   nav.append(prev, where, next);
 
-  // Entire: the slide with a box round the part in the video (drag it, scroll to zoom), and the zoom
-  const thumb = el('canvas', 'thumb');
-  thumb.tabIndex = 0;
-  thumb.setAttribute('role', 'img');
-  thumb.title = 'Drag the box to move round the slide. Scroll to zoom.';
-  const thumbBox = el('div', 'thumb-box');
-  thumbBox.append(thumb);
+  // Entire: the slide with a box round the part in the video (drag it, drag a corner or scroll to zoom), and the zoom
+  const zt = createZoomThumb({ centreOn: (x, y) => actions.centreOn(x, y), zoomBy: (f, at) => actions.zoomBy(f, at), zoomTo: (z, at) => actions.zoomTo(z, at) }, 'Drag the box to move round the slide. Drag a corner or scroll to zoom.');
+  const thumb = zt.thumb;
+  const thumbBox = zt.box;
   const zoom = el('input');
   zoom.type = 'range';
   zoom.min = '1';
@@ -140,6 +137,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   size.addEventListener('input', () => actions.size(Number(size.value)));
   const sizeRow = el('label', 'field');
   sizeRow.append(el('span', undefined, 'Size'), size);
+  const shape = shapeRow((v) => actions.shape(v));
   const placeButtons = new Map<Place, HTMLButtonElement>();
   const places = el('div', 'group');
   for (const [text, p] of [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as const) {
@@ -157,109 +155,10 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const notes = el('p', 'note');
 
   const adjust = el('div', 'adjust');
-  adjust.append(zoomRow, sizeRow, placeRow);
+  adjust.append(zoomRow, sizeRow, shape.row, placeRow);
   ready.append(modes, nav, entireView, specificView, main, adjust, fileRow, notes);
   ready.hidden = true; // until a file is open (and so the panel is short from the start)
   section.append(input, message, drop, ready);
-
-  // ---- the thumbnail: dragging and scrolling on it (Entire mode)
-  const toSlide = (e: PointerEvent | WheelEvent): { x: number; y: number } | null => {
-    const s = last?.slides[last.index];
-    if (!s) return null;
-    const r = thumb.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * s.width, y: ((e.clientY - r.top) / r.height) * s.height };
-  };
-  let grab: { id: number; dx: number; dy: number } | null = null;
-  thumb.addEventListener('pointerdown', (e) => {
-    const p = toSlide(e);
-    const c = last?.crop;
-    if (!p || !c || e.button !== 0) return;
-    const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
-    const mid = { x: c.x + c.w / 2, y: c.y + c.h / 2 };
-    grab = { id: e.pointerId, dx: inside ? p.x - mid.x : 0, dy: inside ? p.y - mid.y : 0 };
-    if (!inside) actions.centreOn(p.x, p.y);
-    try {
-      thumb.setPointerCapture(e.pointerId);
-    } catch {
-      // the pointer is already gone
-    }
-    e.preventDefault();
-  });
-  thumb.addEventListener('pointermove', (e) => {
-    if (!grab || e.pointerId !== grab.id) return;
-    const p = toSlide(e);
-    if (p) actions.centreOn(p.x - grab.dx, p.y - grab.dy);
-  });
-  const release = (e: PointerEvent): void => {
-    if (grab && e.pointerId === grab.id) grab = null;
-  };
-  thumb.addEventListener('pointerup', release);
-  thumb.addEventListener('pointercancel', release);
-  thumb.addEventListener(
-    'wheel',
-    (e) => {
-      const p = toSlide(e);
-      if (!p) return;
-      e.preventDefault();
-      actions.zoomBy(Math.exp(-e.deltaY * 0.0025), p);
-    },
-    { passive: false },
-  );
-
-  let thumbFor = '';
-  function drawThumb(info: DeckInfo): void {
-    const s = info.slides[info.index];
-    if (!s) return;
-    // only when what it shows has changed: the panel refreshes often, and the hands are read on this same thread
-    const c0 = info.crop;
-    const key = `${info.file}|${info.index}|${!!info.picture}|${c0 ? [c0.x, c0.y, c0.w, c0.h].map((v) => v.toFixed(1)).join(',') : ''}|${window.devicePixelRatio}`;
-    if (key === thumbFor) return;
-    thumbFor = key;
-    let w = THUMB_W;
-    let h = (w * s.height) / s.width;
-    if (h > THUMB_MAX_H) {
-      h = THUMB_MAX_H;
-      w = (h * s.width) / s.height;
-    }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(w * dpr);
-    const ch = Math.round(h * dpr);
-    if (thumb.width !== cw || thumb.height !== ch) {
-      thumb.width = cw;
-      thumb.height = ch;
-      thumb.style.width = `${w}px`;
-      thumb.style.height = `${h}px`;
-    }
-    const ctx = thumb.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, cw, ch);
-    if (info.picture) {
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(info.picture, 0, 0, cw, ch);
-    } else {
-      thumbFor = ''; // draw again when the picture arrives
-      ctx.fillStyle = '#6b7078';
-      ctx.font = `${12 * dpr}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Drawing the slide…', cw / 2, ch / 2);
-    }
-    const c = info.crop;
-    if (!c) return;
-    const k = cw / s.width;
-    const box = { x: c.x * k, y: c.y * k, w: c.w * k, h: c.h * k };
-    const whole = c.w >= s.width - 0.5 && c.h >= s.height - 0.5;
-    if (!whole) {
-      ctx.fillStyle = 'rgba(20,20,28,0.45)';
-      ctx.beginPath();
-      ctx.rect(0, 0, cw, ch);
-      ctx.rect(box.x, box.y, box.w, box.h);
-      ctx.fill('evenodd');
-    }
-    ctx.strokeStyle = ACCENT;
-    ctx.lineWidth = 2 * dpr;
-    ctx.strokeRect(box.x + dpr, box.y + dpr, Math.max(2, box.w - 2 * dpr), Math.max(2, box.h - 2 * dpr));
-  }
 
   // ---- the snapshot strip
   const stripCache = new Map<string, HTMLCanvasElement>();
@@ -525,6 +424,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       modeSpecific.setAttribute('aria-pressed', String(specific));
       entireView.hidden = specific;
       zoomRow.hidden = specific;
+      shape.row.hidden = specific; // a snapshot is its own shape
       specificView.hidden = !specific;
       empty.hidden = info.snapshots.length > 0;
       if (specific) {
@@ -536,12 +436,13 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
         where.textContent = `${s.name} · ${info.index + 1} of ${info.slides.length}`;
         prev.disabled = next.disabled = info.slides.length < 2;
         thumb.setAttribute('aria-label', `${s.name}. The box shows the part in your video.`);
-        drawThumb(info);
+        zt.draw({ width: s.width, height: s.height, crop: info.crop, source: info.picture, live: false, waiting: 'Drawing the slide…' });
         const focused = (section.getRootNode() as ShadowRoot).activeElement ?? null;
         if (focused !== zoom) zoom.value = String(info.zoom);
       }
       const focused = (section.getRootNode() as ShadowRoot).activeElement ?? null;
       if (focused !== size) size.value = String(info.size);
+      shape.update(info.shape);
       for (const [p, b] of placeButtons) {
         b.classList.toggle('on', info.place === p);
         b.setAttribute('aria-pressed', String(info.place === p));

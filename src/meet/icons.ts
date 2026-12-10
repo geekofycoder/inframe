@@ -13,6 +13,11 @@ const PATHS = {
   'align-left': 'M3 4h10M3 8h6.5M3 12h8.5',
   'align-centre': 'M3 4h10M4.75 8h6.5M3.75 12h8.5',
   'align-right': 'M3 4h10M6.5 8H13M4.5 12H13',
+  // card shapes: the picture's own (four corners), landscape, portrait, square
+  'shape-original': 'M3 6V4.5A1.5 1.5 0 014.5 3H6M10 3h1.5A1.5 1.5 0 0113 4.5V6M13 10v1.5a1.5 1.5 0 01-1.5 1.5H10M6 13H4.5A1.5 1.5 0 013 11.5V10',
+  'shape-landscape': 'M2.75 4.75h10.5v6.5H2.75z',
+  'shape-portrait': 'M4.75 2.75h6.5v10.5h-6.5z',
+  'shape-square': 'M3.75 3.75h8.5v8.5h-8.5z',
   // the mark: a frame with a card in its corner
   mark: 'M2.5 4.5a2 2 0 012-2h7a2 2 0 012 2v7a2 2 0 01-2 2h-7a2 2 0 01-2-2zM8 8.25h3.25',
 } as const;

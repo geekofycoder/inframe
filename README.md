@@ -37,7 +37,7 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Text and pictures
 
-The panel has four tabs: **Slides**, **Text**, **Picture** and **Screen**. The main card shows slides, a picture or a shared window, whatever you last
+The panel has four tabs, and opens on the first: **Text**, **Screen**, **Picture** and **Slides**. The main card shows slides, a picture or a shared window, whatever you last
 pressed **Show in my video** for; it keeps its place. **Text** is its own card, alone or beside the slide or picture; a tab's name
 turns blue while what it holds is in your video (so up to two tabs).
 
@@ -54,7 +54,9 @@ turns blue while what it holds is in your video (so up to two tabs).
 - **Screen**: **Share a window** opens Chrome's own picker (a window or a browser tab; whole screens and the Meet tab itself are
   left out, and no sound). The window's live picture shows in the panel with a box round the part that is in the video (drag it,
   scroll or use + − 0 to zoom, because small text is soft at video size); **Show in my video** puts it on the card beside you.
-  Nothing reaches the call until you press Show. **Stop sharing**, or Chrome's own "Stop sharing" bar, ends it and the card
+  Nothing reaches the call until you press Show. **Share something else** (while sharing) opens the picker again without stopping
+  first: the shared window stays in your video until you choose another, and closing the picker changes nothing. **Stop sharing**,
+  or Chrome's own "Stop sharing" bar, ends it and the card
   leaves the video; × lets go of it too. Do not pick the browser window that holds the call: it shows the video inside itself.
   Not known until tried on a real call: whether Meet's page lets a bookmark ask for a window (the panel says so if not).
 - A paste on the panel goes to Text when the clipboard has words, else to Picture when it has a picture; a dropped picture goes
@@ -69,8 +71,13 @@ turns blue while what it holds is in your video (so up to two tabs).
   changes a slide: ← → next and previous slide (in Specific mode, snapshot), ↑ ↓ card bigger and smaller, + − zoom, 0 the whole
   slide, P show or hide, S take a snapshot, E switch Entire and Specific. On the Text tab ↑ ↓ change the text's size; on the
   Picture tab + − 0 zoom it. Typing in the text box only types. In the picker: ← → slide, Enter present, Escape cancel.
-- **Mouse**: drag the card on **What others see** to put it anywhere; scroll on it to resize it. **Left / Centre / Right** put it
+- **Mouse**: drag the card on **What others see** to put it anywhere; scroll on it to resize it, or drag the dots on its corners
+  (bigger or smaller, same shape) and sides (wider, narrower, taller or shorter: a new shape). **Left / Centre / Right** put it
   at a side (as you see yourself). The Size slider sets its height.
+- **Shape** (Slides, Picture and Screen): the card keeps the picture's own shape (**same shape as the picture**) or becomes
+  **Landscape** (16:9), **Portrait** (9:16) or **Square**. What it shows is then a part of the picture, the box on the thumbnail,
+  which you move by dragging it and zoom by dragging a corner of it (the opposite corner stays put), scrolling, or the Zoom slider.
+  A snapshot (Specific part) is always its own shape.
 - **Hands**: hold up two fingers (index and middle) and move your hand; the card (slide, text or picture) follows, as far as
   your hand goes. With text in the video too, your hand takes the card nearest it (the text where they overlap), and
   keeps that one until you let go; the two-hand pinch resizes the card nearest the middle of your hands. Lower the fingers to let go. Pinch with both hands and spread them to make the card bigger, or bring them
@@ -140,7 +147,7 @@ position after a reload), the camera stand-in and MediaPipe on the page's thread
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
 modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
-running), sharing a window (a stand-in for Chrome's picker: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+running), the card's shape (Landscape, Portrait, Square, and back), the handles on the preview and the corners of the thumbnail box, the tab order, sharing a window (a stand-in for Chrome's picker, including Share something else with the picker held open: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
 the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and

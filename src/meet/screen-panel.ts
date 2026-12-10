@@ -4,18 +4,19 @@
 // DOM's own calls (Meet requires Trusted Types). The sharing itself is screen.ts.
 
 import type { DeckInfo, Place } from './deck.ts';
-import { button, createZoomThumb, el, focusedIn, placeRow } from './paste-panel.ts';
+import { button, createZoomThumb, el, focusedIn, placeRow, shapeRow } from './paste-panel.ts';
 import type { TabSection } from './paste-panel.ts';
 
 export interface ScreenActions {
   screenStart(): void;
   screenStop(): void;
   toggleScreen(): void;
-  screenZoomTo(z: number): void;
+  screenZoomTo(z: number, at?: { x: number; y: number }): void;
   screenZoomBy(factor: number, at?: { x: number; y: number }): void;
   screenCentreOn(x: number, y: number): void;
   screenHome(): void;
   size(s: number): void;
+  shape(s: number | null): void;
   place(p: Place): void;
 }
 
@@ -33,7 +34,7 @@ export function createScreenSection(actions: ScreenActions): TabSection {
     el('p', 'drop-text', 'Pick a window or tab other than the one that holds this call, or it would show itself. Nothing is shown until you press Show.'),
   );
 
-  const zt = createZoomThumb({ centreOn: (x, y) => actions.screenCentreOn(x, y), zoomBy: (f, at) => actions.screenZoomBy(f, at) }, 'Drag the box to move round the window. Scroll to zoom.');
+  const zt = createZoomThumb({ centreOn: (x, y) => actions.screenCentreOn(x, y), zoomBy: (f, at) => actions.screenZoomBy(f, at), zoomTo: (z, at) => actions.screenZoomTo(z, at) }, 'Drag the box to move round the window. Drag a corner or scroll to zoom.');
   const zoom = el('input');
   zoom.type = 'range';
   zoom.min = '1';
@@ -52,19 +53,24 @@ export function createScreenSection(actions: ScreenActions): TabSection {
   size.addEventListener('input', () => actions.size(Number(size.value)));
   const sizeRow = el('label', 'field');
   sizeRow.append(el('span', undefined, 'Size'), size);
+  const shape = shapeRow((v) => actions.shape(v));
   const place = placeRow<Place>((p) => actions.place(p));
   const main = button('Show in my video', 'main', () => actions.toggleScreen());
   const name = el('span', 'file-name');
   const stop = button('Stop sharing', 'link', () => actions.screenStop());
+  // while a window is shared, pick another without stopping first: the shared one stays in the video until the new one is chosen
+  const another = button('Share something else', 'link', () => actions.screenStart());
   const fileRow = el('div', 'file-row');
-  fileRow.append(name, stop);
+  fileRow.append(name);
+  const linkRow = el('div', 'file-row between');
+  linkRow.append(another, stop);
   const live = el('div', 'ready');
   live.hidden = true;
   const adjust = el('div', 'adjust');
-  adjust.append(sizeRow, place.row);
+  adjust.append(sizeRow, shape.row, place.row);
   const look = el('div', 'view');
   look.append(zt.box, zoomRow);
-  live.append(look, main, adjust, fileRow);
+  live.append(look, main, adjust, fileRow, linkRow);
   section.append(message, start, live);
 
   let state: DeckInfo['screen']['state'] = 'idle';
@@ -76,8 +82,10 @@ export function createScreenSection(actions: ScreenActions): TabSection {
       const sharing = s.state === 'live';
       start.hidden = sharing;
       live.hidden = !sharing;
-      share.disabled = s.state === 'asking';
-      share.textContent = s.state === 'asking' ? 'Choose a window in the Chrome box…' : 'Share a window';
+      share.disabled = s.asking;
+      share.textContent = s.asking ? 'Choose a window in the Chrome box…' : 'Share a window';
+      another.disabled = s.asking;
+      another.textContent = s.asking ? 'Choose in the Chrome box…' : 'Share something else';
       message.hidden = !s.error;
       message.textContent = s.error;
       if (!sharing) return;
@@ -87,6 +95,7 @@ export function createScreenSection(actions: ScreenActions): TabSection {
       if (focused !== zoom) zoom.value = String(s.zoom);
       if (focused !== size) size.value = String(info.size);
       place.update(info.place);
+      shape.update(info.shape);
       const on = info.visible && info.shown === 'screen';
       main.textContent = on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));

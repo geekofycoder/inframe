@@ -196,6 +196,10 @@ try {
   const empty = await region({ x: 0, y: 0, w: 2000, h: 2000 });
   check('meet: with nothing shown, the video is just the camera', empty.light < 0.2, `${(empty.light * 100).toFixed(1)}% light`);
 
+  // ---- the panel opens on Text, and the tabs run Text, Screen, Picture, Slides
+  check('tabs: the tabs run Text, Screen, Picture, Slides, and the panel opens on Text', (await sr((r) => [...r.querySelectorAll('.tab')].map((t) => t.textContent).join())) === 'Text,Screen,Picture,Slides' && (await sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent)) === 'Text');
+  await clickText('Slides');
+
   // ---- a PowerPoint deck: the sample
   check('present: before a file is open, the panel offers to drop one, or a sample deck or dashboard', /Drop a PowerPoint or Excel file here/.test(await panelText()) && /Sample deck/.test(await panelText()) && /Sample dashboard/.test(await panelText()));
   await clickText('Sample deck');
@@ -262,6 +266,79 @@ try {
   check('keys: + zooms in', (await dbg()).zoom > 1.2);
   await p.keyboard.press('0');
 
+  // ---- the card's shape (Landscape, Portrait, Square), and resizing with the mouse on the preview and the thumbnail
+  const shapeNow = async () => ({ d: await dbg(), ratio: (await dbg()).card ? (await dbg()).card.w / (await dbg()).card.h : 0 });
+  const pickShape = (label) => sr((r, t) => r.querySelector(`.panel button[aria-label="${t}"]`).click(), label);
+  const waitRatio = (want) => waitFor(p, ([k, w]) => { const c = window[k]?.().deck.card; return !!c && Math.abs(c.w / c.h - w) < 0.03; }, [DEBUG, want], 4000);
+  await pickShape('Portrait (9:16)');
+  const portraitWaited = await waitRatio(9 / 16);
+  const portraitNow = await dbg();
+  check('shape: Portrait makes the card tall (9:16); what it shows is a full-height slice of the slide, still zoom 1', portraitWaited && Math.abs(portraitNow.crop.w / portraitNow.crop.h - 9 / 16) < 0.01 && Math.abs(portraitNow.zoom - 1) < 0.02 && Math.abs(portraitNow.shape - 9 / 16) < 0.01, JSON.stringify({ portraitWaited, card: portraitNow.card, crop: portraitNow.crop, zoom: portraitNow.zoom, shape: portraitNow.shape }));
+  await shot('shape-portrait');
+  check('shape: the Portrait button is the one pressed', await sr((r) => [...r.querySelectorAll('.panel button[aria-label^="Portrait"]')].filter((b) => b.offsetParent !== null).every((b) => b.getAttribute('aria-pressed') === 'true') && [...r.querySelectorAll('.panel button[aria-label^="Landscape"]')].filter((b) => b.offsetParent !== null).every((b) => b.getAttribute('aria-pressed') === 'false')));
+  await pickShape('Square (1:1)');
+  check('shape: Square makes it square', await waitRatio(1));
+  await pickShape('Landscape (16:9)');
+  check('shape: Landscape makes it wide (16:9)', await waitRatio(16 / 9));
+  await pickShape('Portrait (9:16)');
+  await waitRatio(9 / 16);
+  await pickShape('Same shape as the picture');
+  check('shape: "Same shape as the picture" gives the slide its own shape back, and the whole slide', (await waitRatio(1280 / 720)) && (await dbg()).shape === null && Math.abs((await dbg()).crop.w - 1280) < 2);
+
+  // the handles on the preview: a dot on each corner and each side of the card
+  await p.waitForTimeout(1000); // the card has eased into its shape and the handles have followed it (they follow four times a second)
+  const gripAt = (g) => sr((r, g) => { const e = r.querySelector(`.grip.${g}`); const b = e?.getBoundingClientRect(); return !e || e.offsetParent === null || !b.width ? null : { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, g);
+  const previewBox = () => sr((r) => { const b = r.querySelector('.preview').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+  await sr((r) => r.querySelector('.preview').scrollIntoView({ block: 'center' })); // the preview sits low in a tall panel
+  const grips = {};
+  for (const g of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) grips[g] = await gripAt(g);
+  const pb = await previewBox();
+  const dc = await dbg();
+  const wantSE = { x: pb.x + ((dc.card.x + dc.card.w) / dc.frame.w) * pb.w, y: pb.y + ((dc.card.y + dc.card.h) / dc.frame.h) * pb.h };
+  check('resize: the card on the preview has eight handles (corners and sides), and they sit on the card', Object.values(grips).every(Boolean) && Math.hypot(grips.se.x - wantSE.x, grips.se.y - wantSE.y) < 4, JSON.stringify({ grips: grips.se, wantSE }));
+  await shot('resize-handles');
+  const sizeBefore = (await dbg()).size;
+  await p.mouse.move(grips.se.x, grips.se.y);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(grips.se.x - (i * 20) / 6, grips.se.y - (i * 12) / 6);
+  await p.mouse.up();
+  await p.waitForTimeout(300);
+  const afterSE = await dbg();
+  check('resize: dragging a corner inwards makes the card smaller and keeps its shape; it is no longer pinned to a side', afterSE.size < sizeBefore - 0.05 && afterSE.place === null && Math.abs(afterSE.shape ?? 0) === 0, JSON.stringify({ before: sizeBefore, after: afterSE.size, place: afterSE.place }));
+  const g2 = await gripAt('e');
+  await p.mouse.move(g2.x, g2.y);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(g2.x + (i * 10) / 6, g2.y);
+  await p.mouse.up();
+  await p.waitForTimeout(500);
+  const afterE = await dbg();
+  check('resize: dragging a side outwards changes the card\'s shape (wider), not its height; no shape button is pressed', afterE.shape > 1.85 && Math.abs(afterE.card.w / afterE.card.h - afterE.shape) < 0.05 && Math.abs(afterE.card.h - afterSE.card.h) < 14 && (await sr((r) => [...r.querySelectorAll('.panel button[aria-label^="Landscape"], .panel button[aria-label^="Portrait"], .panel button[aria-label^="Square"], .panel button[aria-label^="Same"]')].filter((b) => b.offsetParent !== null).every((b) => b.getAttribute('aria-pressed') === 'false'))), JSON.stringify({ shape: afterE.shape, card: afterE.card }));
+  const g3 = await gripAt('n');
+  await p.mouse.move(g3.x, g3.y);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(g3.x, g3.y - (i * 6) / 6);
+  await p.mouse.up();
+  await p.waitForTimeout(500);
+  const afterN = await dbg();
+  check('resize: dragging the top outwards makes it taller and keeps its width', afterN.size > afterE.size + 0.02 && Math.abs(afterN.card.w - afterE.card.w) < 16, JSON.stringify({ size: [afterE.size, afterN.size], w: [afterE.card.w, afterN.card.w] }));
+  await pickShape('Same shape as the picture');
+  await waitRatio(1280 / 720);
+  await p.keyboard.press('0');
+
+  // the box on the thumbnail has a square on each corner: drag one to zoom, the opposite corner stays where it is
+  await sr((r) => r.querySelector('.thumb').scrollIntoView({ block: 'center' }));
+  const thumbBox = () => sr((r) => { const b = r.querySelector('.thumb').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+  const tb = await thumbBox();
+  await p.mouse.move(tb.x + 5.5, tb.y + 5.5);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(tb.x + 5.5 + (i * 55) / 6, tb.y + 5.5 + (i * 31) / 6);
+  await p.mouse.up();
+  await p.waitForTimeout(500);
+  const afterThumb = await dbg();
+  check('thumbnail: dragging the top-left corner of the box inwards zooms in, and the bottom-right corner stays where it was', afterThumb.zoom > 1.2 && afterThumb.zoom < 1.6 && Math.abs(afterThumb.crop.x + afterThumb.crop.w - 1280) < 3 && Math.abs(afterThumb.crop.y + afterThumb.crop.h - 720) < 3, JSON.stringify({ zoom: afterThumb.zoom, crop: afterThumb.crop }));
+  await p.keyboard.press('0');
+  await p.waitForTimeout(300);
+
   // ---- Specific mode: a snapshot taken on the spot, and one saved for later
   await p.keyboard.press('s');
   check('snapshot: S opens the picker over Meet, on the current slide', await waitFor(p, (id) => !document.getElementById(id).shadowRoot.querySelector('.picker').hidden, PANEL, 3000));
@@ -286,6 +363,7 @@ try {
   const tile = await region(card, { navy: [31, 58, 95] });
   check('snapshot: the video shows that part: the tile, and its navy number, large', tile.light > 0.5 && tile.navy.n > 1500, `${(tile.light * 100).toFixed(0)}% light, navy ${tile.navy.n}`);
   await shot('snapshot-shown');
+  check('shape: in Specific mode the Shape row is hidden (a snapshot is its own shape), and only the corner handles stay on the preview', (await sr((r) => [...r.querySelectorAll('.field')].find((f) => f.textContent.startsWith('Shape'))?.offsetParent === null)) && !(await gripAt('e')) && !!(await gripAt('se')));
   // a second one, on another slide, kept for later
   await sr((r) => [...r.querySelectorAll('button')].find((b) => b.textContent === 'Take a snapshot').click());
   await p.waitForTimeout(300);
@@ -571,7 +649,7 @@ try {
   const slideNow = (await dbg()).card;
   const slidePart = await region({ x: slideNow.x, y: slideNow.y, w: slideNow.w, h: Math.min(slideNow.h, cc.y - slideNow.y) * 0.8 });
   check('beside: the text starts at the bottom, in the middle, a white card with dark writing; the slide is still in the video above it', Math.abs(mid(cc).x - 640) < 12 && cc.y + cc.h > 0.9 * 720 && ccInk.light > 0.5 && ccInk.ink.n > 80 && slidePart.light > 0.4, `text at ${Math.round(mid(cc).x)},${Math.round(cc.y)} ${Math.round(cc.w)}x${Math.round(cc.h)}, ${(ccInk.light * 100).toFixed(0)}% light, ink ${ccInk.ink.n}; slide ${(slidePart.light * 100).toFixed(0)}% light`);
-  check('beside: the two tabs that are in the video (Slides and Text) are picked out', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Slides,Text');
+  check('beside: the two tabs that are in the video (Slides and Text) are picked out', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Text,Slides');
   await shot('text-and-slide');
   // the hands: two fingers on the text move the text, not the slide
   const slideAt = mid((await dbg()).card);
@@ -622,18 +700,20 @@ try {
     window.screenMode = 'ok';
     navigator.mediaDevices.getDisplayMedia = async (opts) => {
       window.screenOpts = opts;
+      if (window.screenHold) await new Promise((r) => { window.screenRelease = r; }); // Chrome's picker stays open until the test lets it go
       if (window.screenMode === 'cancel') throw new DOMException('Permission denied', 'NotAllowedError');
+      const [lc, rc] = window.screenColors ?? ['rgb(229,57,53)', 'rgb(30,64,175)'];
       const c = document.createElement('canvas');
       c.width = 1280;
       c.height = 800;
       const x = c.getContext('2d');
       let n = 0;
-      const paint = () => { x.fillStyle = 'rgb(229,57,53)'; x.fillRect(0, 0, 640, 800); x.fillStyle = 'rgb(30,64,175)'; x.fillRect(640, 0, 640, 800); x.fillStyle = '#fff'; x.fillRect(0, 0, 4 + (n++ % 8), 4); };
+      const paint = () => { x.fillStyle = lc; x.fillRect(0, 0, 640, 800); x.fillStyle = rc; x.fillRect(640, 0, 640, 800); x.fillStyle = '#fff'; x.fillRect(0, 0, 4 + (n++ % 8), 4); };
       paint();
       const timer = setInterval(paint, 66);
       const stream = c.captureStream(15);
       const t = stream.getVideoTracks()[0];
-      Object.defineProperty(t, 'label', { value: 'Test window' });
+      Object.defineProperty(t, 'label', { value: window.screenLabel ?? 'Test window' });
       const stop = t.stop.bind(t);
       t.stop = () => { clearInterval(timer); stop(); };
       window.screenTrack = t;
@@ -667,6 +747,25 @@ try {
   await p.waitForTimeout(500);
   const zoomed = await scr();
   check('screen: + zooms into the window (the box on its copy), 0 shows it whole', Math.abs(zoomed.zoom - 1.5625) < 0.01 && zoomed.crop.w < 1000 && (await (async () => { await p.keyboard.press('0'); return (await scr()).zoom === 1; })()), `zoom ${zoomed.zoom}`);
+  // ---- "Share something else": pick another window while sharing; the shared one stays in the video until the new one comes
+  const colours2 = { green: [16, 185, 129], yellow: [250, 204, 21] };
+  check('screen: while a window is shared the panel offers "Share something else" (and "Stop sharing")', await sr((r) => ['Share something else', 'Stop sharing'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null))));
+  await p.evaluate(() => { window.firstScreenTrack = window.screenTrack; window.screenHold = true; window.screenColors = ['rgb(16,185,129)', 'rgb(250,204,21)']; window.screenLabel = 'Second window'; });
+  await clickText('Share something else');
+  await p.waitForTimeout(600);
+  const during = await region((await dbg()).card ?? { x: 0, y: 0, w: 1, h: 1 }, { ...colours, ...colours2 });
+  check('screen: while Chrome\'s picker is open the first window is still shared and still in the video (nothing flickers out)', (await scr()).asking === true && (await scr()).state === 'live' && (await scr()).name === 'Test window' && (await dbg()).visible && !!(await dbg()).card && during.red.n > 1000 && during.green.n < 100, JSON.stringify({ red: during.red.n, green: during.green.n, scr: (await scr()).state }));
+  check('screen: and the button says that Chrome\'s box is waiting', await sr((r) => [...r.querySelectorAll('button')].some((b) => /Chrome box/.test(b.textContent) && b.disabled)));
+  await p.evaluate(() => { window.screenHold = false; window.screenRelease(); });
+  check('screen: choosing another window replaces the first: the new picture is on the card, the old share ended, and it stays shown', await waitFor(p, (k) => window[k]?.().screen.name === 'Second window' && window[k]().screen.asking === false, DEBUG, 8000) && (await p.evaluate(() => window.firstScreenTrack.readyState)) === 'ended' && (await dbg()).shown === 'screen' && (await dbg()).visible);
+  await p.waitForTimeout(700);
+  const after2 = await region((await dbg()).card, { ...colours, ...colours2 });
+  check('screen: the video now shows the second window (green and yellow, not red and blue)', after2.green.n > 1000 && after2.yellow.n > 1000 && after2.red.n < 100, JSON.stringify({ green: after2.green.n, red: after2.red.n }));
+  await p.evaluate(() => { window.screenMode = 'cancel'; });
+  await clickText('Share something else');
+  await p.waitForTimeout(500);
+  check('screen: closing the picker while sharing changes nothing and says nothing: the second window stays shared and shown', (await scr()).state === 'live' && (await scr()).name === 'Second window' && (await scr()).error === '' && (await dbg()).visible && (await scr()).asking === false);
+  await p.evaluate(() => { window.screenMode = 'ok'; window.screenColors = undefined; window.screenLabel = undefined; });
   await p.evaluate(() => window.endScreen());
   check('screen: Chrome\'s "Stop sharing" ends it: the card leaves the video, and the panel offers to share again', await waitFor(p, (k) => window[k]?.().screen.state === 'idle' && window[k]().deck.visible === false, DEBUG, 5000) && (await sr((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Share a window' && b.offsetParent !== null))));
   await p.waitForTimeout(700);
@@ -696,6 +795,7 @@ try {
   await p.goto(MEET);
   await p.evaluate(code);
   check('panel: after a reload, the bookmark brings the panel back where it was left', await waitFor(p, (id) => !!document.getElementById(id), PANEL) && Math.abs((await box()).x - placed.x) <= 1 && Math.abs((await box()).y - placed.y) <= 1, `${JSON.stringify(await box())} against ${JSON.stringify(placed)}, saved ${await p.evaluate((k) => localStorage.getItem(k), `${ID}:panel-position`)}`);
+  await clickText('Slides'); // a fresh panel opens on Text
   await clickText('Sample deck');
   await waitFor(p, (k) => window[k]?.().deck.state === 'ready', DEBUG);
   check('snapshot: opening the same file again brings back its snapshots', (await dbg()).snapshots.length === 1 && (await dbg()).snapshots[0].slide === 2, JSON.stringify((await dbg()).snapshots));
@@ -728,6 +828,7 @@ try {
   await p.evaluate(code);
   check('close: the bookmark then opens it afresh: one panel, open, no file, the drop zone', await waitFor(p, ([id, k]) => !!document.getElementById(id) && window[k]?.().open === true && window[k]().deck.state === 'empty' && window[k]().deck.file === '', [PANEL, DEBUG]) && (await p.locator(`#${PANEL}`).count()) === 1 && !(await box()).closed && /Drop a PowerPoint or Excel file here/.test(await panelText()));
   check('close: after reopening, the hand model loads again and nothing is in the video', await waitFor(p, (k) => window[k]?.().model === 'ready', DEBUG, 90000) && (await region({ x: 0, y: 0, w: 2000, h: 2000 })).light < 0.2);
+  await clickText('Slides'); // a fresh panel opens on Text
   await clickText('Sample deck');
   await waitFor(p, (k) => window[k]?.().deck.state === 'ready', DEBUG);
   await clickText('Show in my video');

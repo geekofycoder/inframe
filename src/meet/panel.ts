@@ -57,6 +57,8 @@ export interface Panel {
   /** The small copy of the video others see. Draw on it a few times a second while it is shown. */
   preview: HTMLCanvasElement;
   previewShown(): boolean;
+  /** Where the main card is in the sent frame right now (it eases into place), so the handles on the preview stay on it. */
+  cardAt(card: { x: number; y: number; w: number; h: number } | null, frame: { w: number; h: number } | null): void;
   /** Whether the panel has focus, so its keys work. */
   keysActive(): boolean;
 }
@@ -125,8 +127,8 @@ export function createPanel(actions: PanelActions): Panel {
   tabList.setAttribute('role', 'tablist');
   type Tab = Source | 'text';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement }>();
-  let tab: Tab = 'slides';
-  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section], ['Screen', 'screen', screen.section]] as const) {
+  let tab: Tab = 'text';
+  for (const [name, key, section] of [['Text', 'text', text.section], ['Screen', 'screen', screen.section], ['Picture', 'picture', picture.section], ['Slides', 'slides', deck.section]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -141,7 +143,7 @@ export function createPanel(actions: PanelActions): Panel {
       section.hidden = k !== t;
     }
   }
-  setTab('slides');
+  setTab('text');
 
   // ---- what others see: the video that is sent, not mirrored
   const preview = el('canvas', 'preview');
@@ -159,11 +161,29 @@ export function createPanel(actions: PanelActions): Panel {
     previewToggle.setAttribute('aria-expanded', String(open));
     write(PREVIEW_KEY, open);
   };
-  previewToggle.addEventListener('click', () => setPreview(!previewOpen));
+  previewToggle.addEventListener('click', () => {
+    setPreview(!previewOpen);
+    placeGrips();
+  });
   setPreview(previewOpen);
+  // the main card on the preview has a handle on each corner (resize it, keeping its shape) and each side (change its shape)
+  const outline = el('div', 'outline');
+  const handles = el('div', 'handles');
+  handles.hidden = true;
+  type Grip = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+  const gripEls = new Map<Grip, HTMLElement>();
+  for (const g of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const) {
+    const h = el('div', `grip ${g}`);
+    h.dataset.grip = g;
+    gripEls.set(g, h);
+    handles.append(h);
+  }
+  handles.prepend(outline);
+  const previewFrame = el('div', 'preview-frame');
+  previewFrame.append(preview, handles);
   const previewBlock = el('div', 'preview-block');
   previewBlock.hidden = true; // shown only while something is in the video
-  previewBlock.append(previewToggle, preview);
+  previewBlock.append(previewToggle, previewFrame);
 
   // the card can be dragged on the preview, and resized by scrolling on it; the preview is not mirrored, so it moves the way the mouse does
   // (the text is drawn on top, so it is the one under the mouse where they overlap)
@@ -222,6 +242,73 @@ export function createPanel(actions: PanelActions): Panel {
     },
     { passive: false },
   );
+
+  /** Puts the handles on the main card as the preview shows it. */
+  function placeGrips(): void {
+    const d = deckNow;
+    const c = d?.visible && d.card && d.frame ? d.card : null;
+    handles.hidden = !c || !previewOpen;
+    if (!c || !d?.frame) return;
+    const f = d.frame;
+    const pct = (v: number, of: number): string => `${(v / of) * 100}%`;
+    const left = pct(c.x, f.w);
+    const top = pct(c.y, f.h);
+    outline.style.left = left;
+    outline.style.top = top;
+    outline.style.width = pct(c.w, f.w);
+    outline.style.height = pct(c.h, f.h);
+    const at: Record<Grip, [number, number]> = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+    const sideShapeless = d.mode === 'specific' && d.shown === 'slides'; // a snapshot is its own shape: only the corners work
+    for (const [g, node] of gripEls) {
+      node.style.left = pct(c.x + c.w * at[g][0], f.w);
+      node.style.top = pct(c.y + c.h * at[g][1], f.h);
+      node.hidden = g.length === 1 && sideShapeless;
+    }
+  }
+  let gripDrag: { id: number; grip: Grip; card: { x: number; y: number; w: number; h: number }; frame: { w: number; h: number }; size: number; start: { x: number; y: number } } | null = null;
+  /** The pointer on the sent frame, in its own pixels. */
+  const onFrame = (e: PointerEvent, f: { w: number; h: number }): { x: number; y: number } => {
+    const b = preview.getBoundingClientRect();
+    return { x: ((e.clientX - b.left) / b.width) * f.w, y: ((e.clientY - b.top) / b.height) * f.h };
+  };
+  for (const [g, node] of gripEls) {
+    node.addEventListener('pointerdown', (e) => {
+      const d = deckNow;
+      if (e.button !== 0 || !d?.card || !d.frame || gripDrag) return;
+      actions.unpin(); // from here the mouse places it
+      gripDrag = { id: e.pointerId, grip: g, card: { ...d.card }, frame: { ...d.frame }, size: d.size, start: onFrame(e, d.frame) };
+      try {
+        node.setPointerCapture(e.pointerId);
+      } catch {
+        // the pointer is already gone
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    node.addEventListener('pointermove', (e) => {
+      if (!gripDrag || e.pointerId !== gripDrag.id) return;
+      const { card: c, frame: f, size } = gripDrag;
+      const p = onFrame(e, f);
+      const cx = c.x + c.w / 2;
+      const cy = c.y + c.h / 2;
+      if (gripDrag.grip.length === 2) {
+        // a corner: bigger or smaller about the middle, the shape kept
+        const d0 = Math.hypot(gripDrag.start.x - cx, gripDrag.start.y - cy) || 1;
+        actions.size(size * (Math.hypot(p.x - cx, p.y - cy) / d0));
+      } else if (gripDrag.grip === 'e' || gripDrag.grip === 'w') {
+        actions.shape((2 * Math.abs(p.x - cx)) / c.h); // wider or narrower, as tall as it was
+      } else {
+        const sizeNow = Math.max(0.3, Math.min(0.96, (2 * Math.abs(p.y - cy)) / f.h)); // taller or shorter, as wide as it was
+        actions.size(sizeNow);
+        actions.shape(c.w / (sizeNow * f.h));
+      }
+    });
+    const end = (e: PointerEvent): void => {
+      if (gripDrag && e.pointerId === gripDrag.id) gripDrag = null;
+    };
+    node.addEventListener('pointerup', end);
+    node.addEventListener('pointercancel', end);
+  }
 
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const foot = el('details', 'foot');
@@ -432,6 +519,11 @@ export function createPanel(actions: PanelActions): Panel {
     },
     preview,
     previewShown: () => !card.classList.contains('closed') && !previewBlock.hidden && previewOpen,
+    cardAt(card, frame) {
+      if (!deckNow || !deckNow.visible) return;
+      deckNow = { ...deckNow, card, frame };
+      placeGrips();
+    },
     keysActive: () => card.matches(':focus-within') && !deck.pickerOpen() && !card.classList.contains('typing'),
     update(info) {
       deck.update(info.deck);
@@ -451,7 +543,8 @@ export function createPanel(actions: PanelActions): Panel {
       deckNow = info.deck;
       textNow = info.text;
       previewBlock.hidden = !anyVisible;
-      preview.title = anyVisible ? 'Drag a card here to move it. Scroll on it to resize it.' : '';
+      preview.title = anyVisible ? 'Drag a card here to move it. Scroll on it to resize it. Drag the dots on its corners and sides to resize it or change its shape.' : '';
+      placeGrips();
       card.dataset.state = info.state;
       statusText.textContent = info.status;
       statusText.hidden = !info.status;
@@ -549,6 +642,8 @@ const CSS = `
   .drop .row { justify-content: center; }
   .drop .main { width: 100%; }
   .link { all: unset; cursor: pointer; color: var(--accent); font-size: 12px; font-weight: 500; border-radius: 4px; }
+  .link:disabled { color: var(--ink-3); cursor: default; }
+  .file-row.between { justify-content: space-between; }
   .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   .nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; }
@@ -579,6 +674,16 @@ const CSS = `
   .preview-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .preview-label svg { transition: transform 160ms var(--ease); }
   .preview-label[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .preview-frame { position: relative; }
+  .handles { position: absolute; inset: 0; pointer-events: none; }
+  .outline { position: absolute; border: 1.5px solid var(--accent); border-radius: 3px; pointer-events: none; }
+  .grip { position: absolute; width: 10px; height: 10px; transform: translate(-50%, -50%); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px rgba(10,26,51,.85); pointer-events: auto; touch-action: none; }
+  .grip.n, .grip.s { width: 16px; height: 6px; border-radius: 3px; }
+  .grip.e, .grip.w { width: 6px; height: 16px; border-radius: 3px; }
+  .grip.nw, .grip.se { cursor: nwse-resize; }
+  .grip.ne, .grip.sw { cursor: nesw-resize; }
+  .grip.n, .grip.s { cursor: ns-resize; }
+  .grip.e, .grip.w { cursor: ew-resize; }
   .preview { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 8px; background: #111; box-shadow: 0 0 0 1px var(--line); touch-action: none; }
   .preview.over-card { cursor: grab; }
   .preview.dragging { cursor: grabbing; }

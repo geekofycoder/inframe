@@ -22,6 +22,7 @@ import type { Rect, Slide } from '../sheet/types.ts';
 import { decodePicture, PictureError } from './clip.ts';
 import type { Level } from './clip.ts';
 import { clampCenter, mirroredBox, paintCard, paintSource, roundRect } from './card-draw.ts';
+import { clampShape, fitRect, fitWidth, reshape, zoomOf } from './shape.ts';
 import { ScreenShare } from './screen.ts';
 import type { ScreenInfo } from './screen.ts';
 
@@ -74,6 +75,8 @@ export interface DeckInfo {
   crop: Rect | null;
   zoom: number;
   size: number;
+  /** The card's shape (width over height) when it is not the picture's own, else null. */
+  shape: number | null;
   /** The side it is pinned to, or null once a hand or the mouse has moved it. */
   place: Place | null;
   /** Where the card is in the video frame, in the frame's pixels, and the frame's size; null when it is not drawn. */
@@ -136,6 +139,8 @@ export class Deck {
   private target: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
   private size = 0.8;
+  /** The card's shape, width over height; null: the picture's own (a slide is wide, a phone screenshot tall). */
+  private shape: number | null = null;
   private shownSize = 0.8;
   /** The hands moved or resized it last: it then follows more tightly, as the hand readings are already smoothed. */
   private handDriven = false;
@@ -358,7 +363,7 @@ export class Deck {
         return;
       }
       const old = this.pic;
-      const whole = { x: 0, y: 0, w: d.width, h: d.height };
+      const whole = fitRect(this.shapeFor(d.width, d.height), d.width, d.height);
       this.pic = { levels: d.levels, width: d.width, height: d.height, name, target: whole, crop: { ...whole } };
       for (const l of old?.levels ?? []) l.bitmap.close();
       this.picState = 'ready';
@@ -380,7 +385,7 @@ export class Deck {
   }
 
   pictureZoomBy(factor: number, around?: { x: number; y: number }): void {
-    if (this.pic) this.pictureZoomTo((this.pic.width / this.pic.target.w) * factor, around);
+    if (this.pic) this.pictureZoomTo(zoomOf(this.pic.target, this.pic.width, this.pic.height) * factor, around);
   }
 
   pictureCentreOn(x: number, y: number): void {
@@ -393,7 +398,7 @@ export class Deck {
   pictureHome(): void {
     const p = this.pic;
     if (!p) return;
-    p.target = { x: 0, y: 0, w: p.width, h: p.height };
+    p.target = fitRect(this.shapeFor(p.width, p.height), p.width, p.height);
     this.onChange();
   }
 
@@ -408,7 +413,7 @@ export class Deck {
 
   screenZoomBy(factor: number, around?: { x: number; y: number }): void {
     const s = this.screen;
-    if (s.width) this.screenZoomTo((s.width / s.target.w) * factor, around);
+    if (s.width) this.screenZoomTo(zoomOf(s.target, s.width, s.height) * factor, around);
   }
 
   screenCentreOn(x: number, y: number): void {
@@ -420,7 +425,7 @@ export class Deck {
 
   screenHome(): void {
     const s = this.screen;
-    if (s.width) s.target = { x: 0, y: 0, w: s.width, h: s.height };
+    if (s.width) s.target = fitRect(this.shapeFor(s.width, s.height), s.width, s.height);
     this.onChange();
   }
 
@@ -475,7 +480,7 @@ export class Deck {
   home(snap = false): void {
     const s = this.slides[this.index];
     if (!s) return;
-    this.target = { x: 0, y: 0, w: s.width, h: s.height };
+    this.target = fitRect(this.shapeFor(s.width, s.height), s.width, s.height);
     if (snap) this.crop = { ...this.target };
     this.onChange();
   }
@@ -643,6 +648,31 @@ export class Deck {
     this.setSize(this.size * factor);
   }
 
+  /** The shape the card takes for a picture of this size. */
+  private shapeFor(w: number, h: number): number {
+    return this.shape ?? w / h;
+  }
+
+  /**
+   * Makes the card this shape (width over height), or null for the picture's own. What is shown becomes a part of the picture
+   * with the same middle and zoom. A snapshot (Specific mode) is its own shape, so it is left alone.
+   */
+  setShape(shape: number | null): void {
+    this.shape = shape === null ? null : clampShape(shape);
+    const s = this.slides[this.index];
+    if (s && this.mode === 'entire') this.target = reshape(this.target, this.shapeFor(s.width, s.height), s.width, s.height);
+    const p = this.pic;
+    if (p) p.target = reshape(p.target, this.shapeFor(p.width, p.height), p.width, p.height);
+    this.screen.shape = this.shape;
+    if (this.screen.width) this.screen.target = reshape(this.screen.target, this.shapeFor(this.screen.width, this.screen.height), this.screen.width, this.screen.height);
+    this.onChange();
+  }
+
+  /** Lets go of Left, Centre or Right, where the card is now (the mouse is about to resize it from its middle). */
+  unpin(): void {
+    if (this.place) this.moveTo(this.cardCenter());
+  }
+
   setPlace(place: Place): void {
     this.place = place;
     this.center = null;
@@ -678,7 +708,7 @@ export class Deck {
 
   zoom(): number {
     const s = this.slides[this.index];
-    return s ? s.width / this.target.w : 1;
+    return s ? zoomOf(this.target, s.width, s.height) : 1;
   }
 
   private clamp(r: Rect): Rect {
@@ -701,6 +731,7 @@ export class Deck {
       crop: this.slides.length ? { ...this.target } : null,
       zoom: this.zoom(),
       size: this.size,
+      shape: this.shape,
       place: this.place,
       card: this.lastCard ? { ...this.lastCard } : null,
       frame: this.frameSize ? { ...this.frameSize } : null,
@@ -725,7 +756,7 @@ export class Deck {
       width: p?.width ?? 0,
       height: p?.height ?? 0,
       crop: p ? { ...p.target } : null,
-      zoom: p ? p.width / p.target.w : 1,
+      zoom: p ? zoomOf(p.target, p.width, p.height) : 1,
       picture: small?.bitmap ?? null,
       pictureScale: small?.scale ?? 1,
     };
@@ -866,12 +897,8 @@ function clampRect(r: Rect, W: number, H: number): Rect {
 function zoomRect(target: Rect, z: number, around: { x: number; y: number } | undefined, W: number, H: number): Rect {
   z = Math.max(1, Math.min(MAX_ZOOM, z));
   const aspect = target.w / target.h;
-  let w = W / z;
-  let h = w / aspect;
-  if (h > H) {
-    h = H;
-    w = h * aspect;
-  }
+  const w = fitWidth(aspect, W, H) / z;
+  const h = w / aspect;
   const at = around ?? { x: target.x + target.w / 2, y: target.y + target.h / 2 };
   const ux = (at.x - target.x) / target.w;
   const uy = (at.y - target.y) / target.h;

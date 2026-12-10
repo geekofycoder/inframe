@@ -9,10 +9,13 @@
 // known until it is tried on a real call: if it does not, the panel says so.
 
 import type { Rect } from '../sheet/types.ts';
+import { fitRect, zoomOf } from './shape.ts';
 
 export interface ScreenInfo {
-  /** idle: nothing shared; asking: Chrome's picker is open; live: a picture is coming in; error: it could not start. */
+  /** idle: nothing shared; asking: Chrome's picker is open (nothing shared yet); live: a picture is coming in; error: it could not start. */
   state: 'idle' | 'asking' | 'live' | 'error';
+  /** Chrome's picker is open to choose a window (while one is already shared, it stays shared and in the video until a new one is chosen). */
+  asking: boolean;
   /** Why it could not start, or a note after it was cancelled. */
   error: string;
   /** What is shared, as Chrome names it (a window or tab title). */
@@ -28,11 +31,14 @@ export interface ScreenInfo {
 
 export class ScreenShare {
   state: ScreenInfo['state'] = 'idle';
+  asking = false;
   error = '';
   name = '';
   /** Where the zoom is going, and where the easing has got to (the shared picture's pixels). */
   target: Rect = { x: 0, y: 0, w: 1, h: 1 };
   crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
+  /** The card's shape (width over height), set by the deck; null: the window's own. */
+  shape: number | null = null;
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
   private gen = 0;
@@ -63,9 +69,12 @@ export class ScreenShare {
     return this.video?.videoHeight ?? 0;
   }
 
-  /** Asks Chrome which window to share. Must be called from a click. */
+  /**
+   * Asks Chrome which window to share. Must be called from a click. While a window is already shared this is "share something
+   * else": the shared window stays in the video until the new one has a picture, and if the picker is closed it stays shared.
+   */
   async start(): Promise<void> {
-    if (this.state === 'asking') return;
+    if (this.asking) return;
     const media = navigator.mediaDevices as MediaDevices | undefined;
     if (!media?.getDisplayMedia) {
       this.state = 'error';
@@ -74,7 +83,9 @@ export class ScreenShare {
       return;
     }
     const gen = ++this.gen;
-    this.state = 'asking';
+    const switching = this.state === 'live';
+    this.asking = true;
+    if (!switching) this.state = 'asking';
     this.error = '';
     this.onChange();
     let stream: MediaStream;
@@ -84,8 +95,10 @@ export class ScreenShare {
     } catch (error) {
       if (gen !== this.gen) return;
       const name = (error as Error)?.name;
+      this.asking = false;
       this.state = this.video ? 'live' : 'idle';
-      this.error = name === 'NotAllowedError' ? 'Nothing was shared: the window picker was closed, or this page is not allowed to share a window. Meet’s own Present now still works.' : `Sharing did not start (${(error as Error)?.message ?? 'unknown reason'}).`;
+      // closing the picker while something is already shared just keeps sharing it: nothing to explain
+      this.error = switching && name === 'NotAllowedError' ? '' : name === 'NotAllowedError' ? 'Nothing was shared: the window picker was closed, or this page is not allowed to share a window. Meet’s own Present now still works.' : `Sharing did not start (${(error as Error)?.message ?? 'unknown reason'}).`;
       this.onChange();
       return;
     }
@@ -93,11 +106,23 @@ export class ScreenShare {
       for (const t of stream.getTracks()) t.stop(); // closed or stopped while the picker was open
       return;
     }
-    this.release(); // a share already running is replaced
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;
+    try {
+      await video.play();
+    } catch {
+      // the first frame will start it
+    }
+    // the old window stays in the video until the new one has a picture to take its place
+    await firstPicture(video);
+    if (gen !== this.gen) {
+      video.srcObject = null;
+      for (const t of stream.getTracks()) t.stop(); // stopped meanwhile
+      return;
+    }
+    this.release(); // a share already running is replaced
     this.video = video;
     this.stream = stream;
     const track = stream.getVideoTracks()[0];
@@ -107,14 +132,9 @@ export class ScreenShare {
       this.stop(); // Chrome's "Stop sharing"
       this.onEnded();
     });
-    try {
-      await video.play();
-    } catch {
-      // the first frame will start it
-    }
-    if (gen !== this.gen || this.video !== video) return;
     video.addEventListener('resize', () => this.fit());
     this.fit();
+    this.asking = false;
     this.state = 'live';
     this.onChange();
   }
@@ -125,7 +145,7 @@ export class ScreenShare {
     const h = this.height;
     if (!w || (w === this.seen.w && h === this.seen.h)) return;
     this.seen = { w, h };
-    this.target = { x: 0, y: 0, w, h };
+    this.target = fitRect(this.shape ?? w / h, w, h);
     this.crop = { ...this.target };
   }
 
@@ -133,6 +153,7 @@ export class ScreenShare {
   stop(): void {
     this.gen++;
     this.release();
+    this.asking = false;
     this.state = 'idle';
     this.error = '';
     this.name = '';
@@ -157,13 +178,30 @@ export class ScreenShare {
     const w = this.width;
     return {
       state: this.state,
+      asking: this.asking,
       error: this.error,
       name: this.name,
       width: w,
       height: this.height,
       crop: w ? { ...this.target } : null,
-      zoom: w && this.target.w ? w / this.target.w : 1,
+      zoom: w ? zoomOf(this.target, w, this.height) : 1,
       video: this.video,
     };
   }
+}
+
+/** Resolves when the video has a picture to draw (or after a moment, so a slow start never hangs the share). */
+function firstPicture(video: HTMLVideoElement): Promise<void> {
+  if (video.videoWidth > 0 && video.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      window.clearTimeout(timer);
+      video.removeEventListener('loadeddata', done);
+      video.removeEventListener('resize', done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, 2500);
+    video.addEventListener('loadeddata', done);
+    video.addEventListener('resize', done);
+  });
 }

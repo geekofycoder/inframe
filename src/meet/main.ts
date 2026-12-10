@@ -141,9 +141,10 @@ import type { Panel, PanelInfo } from './panel.ts';
     }
 
     /** A small copy of what is sent, for the panel, a few times a second while the panel shows it. */
-    function preview(source: CanvasImageSource, now: number): void {
+    function preview(source: CanvasImageSource, now: number, frame?: { w: number; h: number }): void {
       if (now - lastPreview < 250 || !panel.previewShown()) return;
       lastPreview = now;
+      panel.cardAt(frame ? deck.lastCard : null, frame ?? null); // the handles on the preview follow the card as it eases
       const c = panel.preview;
       const ctx = c.getContext('2d');
       if (!ctx) return;
@@ -178,7 +179,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       if (text.drawing()) text.draw(ctx, width, height, now); // on top of the main card
       const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
       frame.close();
-      preview(p.canvas, now);
+      preview(p.canvas, now, { w: width, h: height });
       return out;
     }
 
@@ -206,10 +207,12 @@ import type { Panel, PanelInfo } from './panel.ts';
       goTo: (i) => deck.goTo(i),
       home: () => deck.home(),
       chart: (i) => deck.zoomToChart(i),
-      zoomTo: (z) => deck.zoomTo(z),
+      zoomTo: (z, at) => deck.zoomTo(z, at),
       zoomBy: (f, at) => deck.zoomBy(f, at),
       centreOn: (x, y) => deck.centreOn(x, y),
       size: (s) => deck.setSize(s),
+      shape: (v) => deck.setShape(v),
+      unpin: () => deck.unpin(),
       place: (where) => deck.setPlace(where),
       dragBy: (dx, dy) => deck.dragBy(dx, dy),
       resizeBy: (f) => deck.resizeBy(f),
@@ -222,11 +225,11 @@ import type { Panel, PanelInfo } from './panel.ts';
         deck.hideIf('screen');
       },
       toggleScreen: () => deck.toggle('screen'),
-      screenZoomTo: (z) => deck.screenZoomTo(z),
+      screenZoomTo: (z, at) => deck.screenZoomTo(z, at),
       screenZoomBy: (f, at) => deck.screenZoomBy(f, at),
       screenCentreOn: (x, y) => deck.screenCentreOn(x, y),
       screenHome: () => deck.screenHome(),
-      pictureZoomTo: (z) => deck.pictureZoomTo(z),
+      pictureZoomTo: (z, at) => deck.pictureZoomTo(z, at),
       pictureZoomBy: (f, at) => deck.pictureZoomBy(f, at),
       pictureCentreOn: (x, y) => deck.pictureCentreOn(x, y),
       pictureHome: () => deck.pictureHome(),
@@ -310,14 +313,14 @@ import type { Panel, PanelInfo } from './panel.ts';
           keys: panel.keysActive(),
           deck: {
             state: d.state, error: d.error, file: d.file, kind: d.kind, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, mode: d.mode,
-            crop: d.crop, zoom: d.zoom, size: d.size, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, skipped: d.skipped.map((k) => k.name),
+            crop: d.crop, zoom: d.zoom, size: d.size, shape: d.shape, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, frame: d.frame, skipped: d.skipped.map((k) => k.name),
             snapshots: d.snapshots, snapshot: d.snapshot, shown: d.shown,
           },
           text: (() => {
             const c = text.info();
             return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
-          screen: { state: d.screen.state, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
+          screen: { state: d.screen.state, asking: d.screen.asking, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },

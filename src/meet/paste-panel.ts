@@ -12,17 +12,19 @@ import { availableFonts, TEXT_SIZE } from './clip.ts';
 import type { TextAlign } from './clip.ts';
 import { icon } from './icons.ts';
 import { ACCENT } from './theme.ts';
+import { SHAPES, zoomOf } from './shape.ts';
 
 export interface PasteActions {
   /** Takes the card out of the video if it shows this: new pasted content waits for Show. */
   hideIf(source: 'picture'): void;
   openPicture(blob: Blob, name: string): void;
   togglePicture(): void;
-  pictureZoomTo(z: number): void;
+  pictureZoomTo(z: number, at?: { x: number; y: number }): void;
   pictureZoomBy(factor: number, at?: { x: number; y: number }): void;
   pictureCentreOn(x: number, y: number): void;
   pictureHome(): void;
   size(s: number): void;
+  shape(s: number | null): void;
   place(p: Place): void;
 }
 
@@ -88,6 +90,41 @@ export function placeRow<T extends string>(choose: (p: T) => void, options: read
       for (const [p, b] of buttons) {
         b.classList.toggle('on', place === p);
         b.setAttribute('aria-pressed', String(place === p));
+      }
+    },
+  };
+}
+
+/** Which shapes the buttons give: the picture's own, Landscape, Portrait and Square. */
+const SHAPE_CHOICES = [
+  ['Same shape as the picture', null, 'shape-original'],
+  ['Landscape (16:9)', SHAPES.landscape, 'shape-landscape'],
+  ['Portrait (9:16)', SHAPES.portrait, 'shape-portrait'],
+  ['Square (1:1)', SHAPES.square, 'shape-square'],
+] as const;
+
+/** The card's shape, as buttons: what the card looks like is a part of the picture that has this shape (box on the thumbnail). */
+export function shapeRow(choose: (shape: number | null) => void): { row: HTMLElement; update(shape: number | null): void } {
+  const buttons: [number | null, HTMLButtonElement][] = [];
+  const group = el('div', 'group');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', 'Shape of the card');
+  for (const [label, value, name] of SHAPE_CHOICES) {
+    const b = button('', 'small', () => choose(value), label);
+    b.title = label;
+    b.append(icon(name, 14));
+    buttons.push([value, b]);
+    group.append(b);
+  }
+  const row = el('div', 'field');
+  row.append(el('span', undefined, 'Shape'), group);
+  return {
+    row,
+    update(shape) {
+      for (const [value, b] of buttons) {
+        const on = value === null ? shape === null : shape !== null && Math.abs(shape - value) < 0.01;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
       }
     },
   };
@@ -276,10 +313,24 @@ export interface ZoomView {
   source: CanvasImageSource | null;
   /** A live picture (a shared window) is drawn on every update; a still one only when it changes. */
   live: boolean;
+  /** Said in the box while the picture is still being drawn. */
+  waiting?: string;
 }
 
-/** The small picture with the box: drag the box to move round the picture, scroll to zoom. Used by Picture and Screen. */
-export function createZoomThumb(actions: { centreOn(x: number, y: number): void; zoomBy(factor: number, at: { x: number; y: number }): void }, title: string): { box: HTMLElement; thumb: HTMLCanvasElement; draw(view: ZoomView): void } {
+export interface ZoomActions {
+  centreOn(x: number, y: number): void;
+  zoomBy(factor: number, at: { x: number; y: number }): void;
+  /** `at` stays where it is in the box: dragging a corner keeps the opposite corner still. */
+  zoomTo(z: number, at: { x: number; y: number }): void;
+}
+
+const GRIP = 9; // the corner squares, in the thumbnail's own pixels
+
+/**
+ * The small picture with the box round the part shown: drag the box to move round the picture, drag a corner to make it bigger or
+ * smaller (zoom), or scroll to zoom. Used by Slides, Picture and Screen.
+ */
+export function createZoomThumb(actions: ZoomActions, title: string): { box: HTMLElement; thumb: HTMLCanvasElement; draw(view: ZoomView): void } {
   const thumb = el('canvas', 'thumb');
   thumb.tabIndex = 0;
   thumb.setAttribute('role', 'img');
@@ -292,14 +343,43 @@ export function createZoomThumb(actions: { centreOn(x: number, y: number): void;
     const r = thumb.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * last.width, y: ((e.clientY - r.top) / r.height) * last.height };
   };
+  /** The corner of the box under the pointer, if any: which side it is on (-1 near, 1 far), judged in the thumbnail's pixels. */
+  const cornerAt = (e: PointerEvent): { sx: -1 | 1; sy: -1 | 1 } | null => {
+    const c = last?.crop;
+    if (!c || !last?.width) return null;
+    const r = thumb.getBoundingClientRect();
+    const kx = r.width / last.width;
+    const ky = r.height / last.height;
+    let best: { sx: -1 | 1; sy: -1 | 1 } | null = null;
+    let bestD = GRIP * 1.1;
+    for (const sx of [-1, 1] as const) {
+      for (const sy of [-1, 1] as const) {
+        const gx = (c.x + (sx > 0 ? c.w : 0)) * kx - sx * (GRIP / 2 + 1);
+        const gy = (c.y + (sy > 0 ? c.h : 0)) * ky - sy * (GRIP / 2 + 1);
+        const d = Math.hypot(e.clientX - r.left - gx, e.clientY - r.top - gy);
+        if (d < bestD) {
+          bestD = d;
+          best = { sx, sy };
+        }
+      }
+    }
+    return best;
+  };
   let grab: { id: number; dx: number; dy: number } | null = null;
+  let corner: { id: number; anchor: { x: number; y: number }; w0: number; z0: number; aspect: number } | null = null;
   thumb.addEventListener('pointerdown', (e) => {
     const p = toPicture(e);
     const c = last?.crop;
-    if (!p || !c || e.button !== 0) return;
-    const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
-    grab = { id: e.pointerId, dx: inside ? p.x - (c.x + c.w / 2) : 0, dy: inside ? p.y - (c.y + c.h / 2) : 0 };
-    if (!inside) actions.centreOn(p.x, p.y);
+    if (!p || !c || !last || e.button !== 0) return;
+    const hit = cornerAt(e);
+    if (hit) {
+      // a corner: the opposite corner stays where it is
+      corner = { id: e.pointerId, anchor: { x: c.x + (hit.sx > 0 ? 0 : c.w), y: c.y + (hit.sy > 0 ? 0 : c.h) }, w0: c.w, z0: zoomOf(c, last.width, last.height), aspect: c.w / c.h };
+    } else {
+      const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
+      grab = { id: e.pointerId, dx: inside ? p.x - (c.x + c.w / 2) : 0, dy: inside ? p.y - (c.y + c.h / 2) : 0 };
+      if (!inside) actions.centreOn(p.x, p.y);
+    }
     try {
       thumb.setPointerCapture(e.pointerId);
     } catch {
@@ -308,12 +388,24 @@ export function createZoomThumb(actions: { centreOn(x: number, y: number): void;
     e.preventDefault();
   });
   thumb.addEventListener('pointermove', (e) => {
-    if (!grab || e.pointerId !== grab.id) return;
+    if (corner && e.pointerId === corner.id) {
+      const p = toPicture(e);
+      if (!p) return;
+      const w = Math.max(8, Math.abs(p.x - corner.anchor.x), Math.abs(p.y - corner.anchor.y) * corner.aspect);
+      actions.zoomTo((corner.z0 * corner.w0) / w, corner.anchor);
+      return;
+    }
+    if (!grab || e.pointerId !== grab.id) {
+      const hit = cornerAt(e);
+      thumb.style.cursor = hit ? (hit.sx === hit.sy ? 'nwse-resize' : 'nesw-resize') : '';
+      return;
+    }
     const p = toPicture(e);
     if (p) actions.centreOn(p.x - grab.dx, p.y - grab.dy);
   });
   const release = (e: PointerEvent): void => {
     if (grab && e.pointerId === grab.id) grab = null;
+    if (corner && e.pointerId === corner.id) corner = null;
   };
   thumb.addEventListener('pointerup', release);
   thumb.addEventListener('pointercancel', release);
@@ -363,6 +455,13 @@ export function createZoomThumb(actions: { centreOn(x: number, y: number): void;
       } catch {
         thumbFor = '';
       }
+    } else if (view.waiting) {
+      thumbFor = ''; // draw again when the picture arrives
+      ctx.fillStyle = '#6b7078';
+      ctx.font = `${12 * dpr}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(view.waiting, cw / 2, ch / 2);
     }
     if (!c) return;
     const k = cw / view.width;
@@ -377,6 +476,19 @@ export function createZoomThumb(actions: { centreOn(x: number, y: number): void;
     ctx.strokeStyle = ACCENT;
     ctx.lineWidth = 2 * dpr;
     ctx.strokeRect(b.x + dpr, b.y + dpr, Math.max(2, b.w - 2 * dpr), Math.max(2, b.h - 2 * dpr));
+    // a small square on each corner of the box: drag one to make the box bigger or smaller
+    const g = GRIP * dpr;
+    ctx.fillStyle = ACCENT;
+    ctx.strokeStyle = 'rgba(10,26,51,0.85)';
+    ctx.lineWidth = dpr;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const gx = b.x + (sx > 0 ? b.w : 0) - sx * (g / 2 + dpr);
+        const gy = b.y + (sy > 0 ? b.h : 0) - sy * (g / 2 + dpr);
+        ctx.fillRect(gx - g / 2, gy - g / 2, g, g);
+        ctx.strokeRect(gx - g / 2, gy - g / 2, g, g);
+      }
+    }
   }
   return { box, thumb, draw };
 }
@@ -405,7 +517,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   message.setAttribute('role', 'status');
   message.hidden = true;
 
-  const zt = createZoomThumb({ centreOn: (x, y) => actions.pictureCentreOn(x, y), zoomBy: (f, at) => actions.pictureZoomBy(f, at) }, 'Drag the box to move round the picture. Scroll to zoom.');
+  const zt = createZoomThumb({ centreOn: (x, y) => actions.pictureCentreOn(x, y), zoomBy: (f, at) => actions.pictureZoomBy(f, at), zoomTo: (z, at) => actions.pictureZoomTo(z, at) }, 'Drag the box to move round the picture. Drag a corner or scroll to zoom.');
   const thumbBox = zt.box;
   const zoom = el('input');
   zoom.type = 'range';
@@ -425,6 +537,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   size.addEventListener('input', () => actions.size(Number(size.value)));
   const sizeRow = el('label', 'field');
   sizeRow.append(el('span', undefined, 'Size'), size);
+  const shape = shapeRow((v) => actions.shape(v));
   const place = placeRow<Place>((p) => actions.place(p));
   const main = button('Show in my video', 'main', () => actions.togglePicture());
   const name = el('span', 'file-name');
@@ -433,7 +546,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   const ready = el('div', 'ready');
   ready.hidden = true;
   const adjust = el('div', 'adjust');
-  adjust.append(sizeRow, place.row);
+  adjust.append(sizeRow, shape.row, place.row);
   const look = el('div', 'view');
   look.append(thumbBox, zoomRow);
   ready.append(look, main, adjust, fileRow);
@@ -460,6 +573,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
       if (focused !== zoom) zoom.value = String(pic.zoom);
       if (focused !== size) size.value = String(info.size);
       place.update(info.place);
+      shape.update(info.shape);
       const on = info.visible && info.shown === 'picture';
       main.textContent = on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));
