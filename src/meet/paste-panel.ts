@@ -5,6 +5,7 @@
 // "Show in my video" puts it in the video, as a clipboard can hold something private. Built with the DOM's own calls (Meet
 // requires Trusted Types). Pastes and drops reach these through panel.ts, which listens on the panel only.
 
+import type { Rect } from '../sheet/types.ts';
 import type { DeckInfo, Place } from './deck.ts';
 import type { TextInfo, VPlace } from './text-card.ts';
 import { availableFonts, TEXT_SIZE } from './clip.ts';
@@ -49,14 +50,14 @@ export interface TabSection {
   destroy(): void;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-function button(text: string, className: string, onClick: () => void, label?: string): HTMLButtonElement {
+export function button(text: string, className: string, onClick: () => void, label?: string): HTMLButtonElement {
   const b = el('button', className, text);
   b.type = 'button';
   if (label) b.setAttribute('aria-label', label);
@@ -68,7 +69,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PASTE_KEY = isMac ? '⌘V' : 'Ctrl+V';
 
 /** Left, Centre and Right, as on the Slides tab (or Top, Middle and Bottom). */
-function placeRow<T extends string>(choose: (p: T) => void, options: readonly (readonly [string, T])[] = [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as unknown as [string, T][], label = 'Place'): { row: HTMLElement; update(place: T | null): void } {
+export function placeRow<T extends string>(choose: (p: T) => void, options: readonly (readonly [string, T])[] = [['Left', 'left'], ['Centre', 'centre'], ['Right', 'right']] as unknown as [string, T][], label = 'Place'): { row: HTMLElement; update(place: T | null): void } {
   const buttons = new Map<T, HTMLButtonElement>();
   const places = el('div', 'row');
   for (const [text, p] of options) {
@@ -90,7 +91,7 @@ function placeRow<T extends string>(choose: (p: T) => void, options: readonly (r
   };
 }
 
-function focusedIn(node: Node): Element | null {
+export function focusedIn(node: Node): Element | null {
   return (node.getRootNode() as ShadowRoot).activeElement ?? null;
 }
 
@@ -262,6 +263,121 @@ export function createTextSection(actions: TextCardActions): TextSection {
   };
 }
 
+// ------------------------------------------------------------------ a small copy of a picture with a box round the part shown
+
+export interface ZoomView {
+  width: number;
+  height: number;
+  /** The part shown, in the picture's pixels. */
+  crop: Rect | null;
+  source: CanvasImageSource | null;
+  /** A live picture (a shared window) is drawn on every update; a still one only when it changes. */
+  live: boolean;
+}
+
+/** The small picture with the box: drag the box to move round the picture, scroll to zoom. Used by Picture and Screen. */
+export function createZoomThumb(actions: { centreOn(x: number, y: number): void; zoomBy(factor: number, at: { x: number; y: number }): void }, title: string): { box: HTMLElement; thumb: HTMLCanvasElement; draw(view: ZoomView): void } {
+  const thumb = el('canvas', 'thumb');
+  thumb.tabIndex = 0;
+  thumb.setAttribute('role', 'img');
+  thumb.title = title;
+  const box = el('div', 'thumb-box');
+  box.append(thumb);
+  let last: ZoomView | null = null;
+  const toPicture = (e: PointerEvent | WheelEvent): { x: number; y: number } | null => {
+    if (!last?.width) return null;
+    const r = thumb.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * last.width, y: ((e.clientY - r.top) / r.height) * last.height };
+  };
+  let grab: { id: number; dx: number; dy: number } | null = null;
+  thumb.addEventListener('pointerdown', (e) => {
+    const p = toPicture(e);
+    const c = last?.crop;
+    if (!p || !c || e.button !== 0) return;
+    const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
+    grab = { id: e.pointerId, dx: inside ? p.x - (c.x + c.w / 2) : 0, dy: inside ? p.y - (c.y + c.h / 2) : 0 };
+    if (!inside) actions.centreOn(p.x, p.y);
+    try {
+      thumb.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is already gone
+    }
+    e.preventDefault();
+  });
+  thumb.addEventListener('pointermove', (e) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const p = toPicture(e);
+    if (p) actions.centreOn(p.x - grab.dx, p.y - grab.dy);
+  });
+  const release = (e: PointerEvent): void => {
+    if (grab && e.pointerId === grab.id) grab = null;
+  };
+  thumb.addEventListener('pointerup', release);
+  thumb.addEventListener('pointercancel', release);
+  thumb.addEventListener(
+    'wheel',
+    (e) => {
+      const p = toPicture(e);
+      if (!p) return;
+      e.preventDefault();
+      actions.zoomBy(Math.exp(-e.deltaY * 0.0025), p);
+    },
+    { passive: false },
+  );
+
+  let thumbFor = '';
+  let thumbPic: CanvasImageSource | null = null;
+  function draw(view: ZoomView): void {
+    last = view;
+    const c = view.crop;
+    if (!view.width || !view.height) return;
+    const key = `${view.width}x${view.height}|${c ? [c.x, c.y, c.w, c.h].map((v) => v.toFixed(1)).join(',') : ''}|${window.devicePixelRatio}`;
+    if (!view.live && key === thumbFor && view.source === thumbPic) return; // only when it changes: the hands are read on this thread
+    thumbFor = key;
+    thumbPic = view.source;
+    let w = 262;
+    let h = (w * view.height) / view.width;
+    if (h > 160) {
+      h = 160;
+      w = (h * view.width) / view.height;
+    }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.round(w * dpr);
+    const ch = Math.round(h * dpr);
+    if (thumb.width !== cw || thumb.height !== ch) {
+      thumb.width = cw;
+      thumb.height = ch;
+      thumb.style.width = `${w}px`;
+      thumb.style.height = `${h}px`;
+    }
+    const ctx = thumb.getContext('2d')!;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+    if (view.source) {
+      ctx.imageSmoothingQuality = 'high';
+      try {
+        ctx.drawImage(view.source, 0, 0, cw, ch);
+      } catch {
+        thumbFor = '';
+      }
+    }
+    if (!c) return;
+    const k = cw / view.width;
+    const b = { x: c.x * k, y: c.y * k, w: c.w * k, h: c.h * k };
+    if (c.w < view.width - 0.5 || c.h < view.height - 0.5) {
+      ctx.fillStyle = 'rgba(20,20,28,0.45)';
+      ctx.beginPath();
+      ctx.rect(0, 0, cw, ch);
+      ctx.rect(b.x, b.y, b.w, b.h);
+      ctx.fill('evenodd');
+    }
+    ctx.strokeStyle = '#46c2b4';
+    ctx.lineWidth = 2 * dpr;
+    ctx.strokeRect(b.x + dpr, b.y + dpr, Math.max(2, b.w - 2 * dpr), Math.max(2, b.h - 2 * dpr));
+  }
+  return { box, thumb, draw };
+}
+
 // ------------------------------------------------------------------ Picture
 
 export function createPictureSection(actions: PasteActions): TabSection & { choose(): void } {
@@ -287,12 +403,8 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   const message = el('p', 'hint');
   message.hidden = true;
 
-  const thumb = el('canvas', 'thumb');
-  thumb.tabIndex = 0;
-  thumb.setAttribute('role', 'img');
-  thumb.title = 'Drag the box to move round the picture. Scroll to zoom.';
-  const thumbBox = el('div', 'thumb-box');
-  thumbBox.append(thumb);
+  const zt = createZoomThumb({ centreOn: (x, y) => actions.pictureCentreOn(x, y), zoomBy: (f, at) => actions.pictureZoomBy(f, at) }, 'Drag the box to move round the picture. Scroll to zoom.');
+  const thumbBox = zt.box;
   const zoom = el('input');
   zoom.type = 'range';
   zoom.min = '1';
@@ -322,95 +434,6 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   section.append(input, message, drop, ready);
 
   let last: DeckInfo['pic'] | null = null;
-  const toPicture = (e: PointerEvent | WheelEvent): { x: number; y: number } | null => {
-    if (!last?.width) return null;
-    const r = thumb.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * last.width, y: ((e.clientY - r.top) / r.height) * last.height };
-  };
-  let grab: { id: number; dx: number; dy: number } | null = null;
-  thumb.addEventListener('pointerdown', (e) => {
-    const p = toPicture(e);
-    const c = last?.crop;
-    if (!p || !c || e.button !== 0) return;
-    const inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
-    grab = { id: e.pointerId, dx: inside ? p.x - (c.x + c.w / 2) : 0, dy: inside ? p.y - (c.y + c.h / 2) : 0 };
-    if (!inside) actions.pictureCentreOn(p.x, p.y);
-    try {
-      thumb.setPointerCapture(e.pointerId);
-    } catch {
-      // the pointer is already gone
-    }
-    e.preventDefault();
-  });
-  thumb.addEventListener('pointermove', (e) => {
-    if (!grab || e.pointerId !== grab.id) return;
-    const p = toPicture(e);
-    if (p) actions.pictureCentreOn(p.x - grab.dx, p.y - grab.dy);
-  });
-  const release = (e: PointerEvent): void => {
-    if (grab && e.pointerId === grab.id) grab = null;
-  };
-  thumb.addEventListener('pointerup', release);
-  thumb.addEventListener('pointercancel', release);
-  thumb.addEventListener(
-    'wheel',
-    (e) => {
-      const p = toPicture(e);
-      if (!p) return;
-      e.preventDefault();
-      actions.pictureZoomBy(Math.exp(-e.deltaY * 0.0025), p);
-    },
-    { passive: false },
-  );
-
-  let thumbFor = '';
-  let thumbPic: ImageBitmap | null = null;
-  function drawThumb(pic: DeckInfo['pic']): void {
-    const c = pic.crop;
-    const key = `${pic.width}x${pic.height}|${c ? [c.x, c.y, c.w, c.h].map((v) => v.toFixed(1)).join(',') : ''}|${window.devicePixelRatio}`;
-    if (key === thumbFor && pic.picture === thumbPic) return; // only when it changes: the hands are read on this thread
-    thumbFor = key;
-    thumbPic = pic.picture;
-    let w = 262;
-    let h = (w * pic.height) / pic.width;
-    if (h > 160) {
-      h = 160;
-      w = (h * pic.width) / pic.height;
-    }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(w * dpr);
-    const ch = Math.round(h * dpr);
-    if (thumb.width !== cw || thumb.height !== ch) {
-      thumb.width = cw;
-      thumb.height = ch;
-      thumb.style.width = `${w}px`;
-      thumb.style.height = `${h}px`;
-    }
-    const ctx = thumb.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, cw, ch);
-    if (pic.picture) {
-      ctx.imageSmoothingQuality = 'high';
-      try {
-        ctx.drawImage(pic.picture, 0, 0, cw, ch);
-      } catch {
-        thumbFor = '';
-      }
-    }
-    if (!c) return;
-    const k = cw / pic.width;
-    const b = { x: c.x * k, y: c.y * k, w: c.w * k, h: c.h * k };
-    if (c.w < pic.width - 0.5 || c.h < pic.height - 0.5) {
-      ctx.fillStyle = 'rgba(20,20,28,0.45)';
-      ctx.beginPath();
-      ctx.rect(0, 0, cw, ch);
-      ctx.rect(b.x, b.y, b.w, b.h);
-      ctx.fill('evenodd');
-    }
-    ctx.strokeStyle = '#46c2b4';
-    ctx.lineWidth = 2 * dpr;
-    ctx.strokeRect(b.x + dpr, b.y + dpr, Math.max(2, b.w - 2 * dpr), Math.max(2, b.h - 2 * dpr));
-  }
 
   return {
     section,
@@ -425,8 +448,8 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
       message.textContent = pic.state === 'reading' ? `Opening ${pic.name}…` : pic.error;
       message.classList.toggle('busy', pic.state === 'reading');
       if (!open) return;
-      drawThumb(pic);
-      thumb.setAttribute('aria-label', `${pic.name}. The box shows the part in your video.`);
+      zt.draw({ width: pic.width, height: pic.height, crop: pic.crop, source: pic.picture, live: false });
+      zt.thumb.setAttribute('aria-label', `${pic.name}. The box shows the part in your video.`);
       const focused = focusedIn(section);
       if (focused !== zoom) zoom.value = String(pic.zoom);
       if (focused !== size) size.value = String(info.size);

@@ -19,10 +19,15 @@ export function clampCenter(c: Pt, halfW: number, halfH: number, m: number, aspe
 
 /** Paints the card at `card` (frame pixels): the part `crop` of the content, from the closest picture at least as sharp as needed. */
 export function paintCard(ctx: OffscreenCanvasRenderingContext2D, levels: Level[], crop: Rect, card: Rect, alpha: number, height: number): void {
-  const { x, y, w: W, h: H } = card;
-  const need = W / crop.w; // frame pixels per content pixel
+  const need = card.w / crop.w; // frame pixels per content pixel
   let level = levels[0];
   for (const l of levels) if (l.scale >= need) level = l;
+  paintSource(ctx, level.bitmap, { x: crop.x * level.scale, y: crop.y * level.scale, w: crop.w * level.scale, h: crop.h * level.scale }, card, alpha, height);
+}
+
+/** Paints the card at `card` (frame pixels): the part `from` (the source's own pixels) of any picture, such as a live video. */
+export function paintSource(ctx: OffscreenCanvasRenderingContext2D, source: CanvasImageSource, from: Rect, card: Rect, alpha: number, height: number): void {
+  const { x, y, w: W, h: H } = card;
   const radius = Math.max(4, height * 0.012);
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -40,7 +45,11 @@ export function paintCard(ctx: OffscreenCanvasRenderingContext2D, levels: Level[
   ctx.clip();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(level.bitmap, crop.x * level.scale, crop.y * level.scale, crop.w * level.scale, crop.h * level.scale, x, y, W, H);
+  try {
+    ctx.drawImage(source, from.x, from.y, from.w, from.h, x, y, W, H);
+  } catch {
+    // a video with no frame yet: the white card shows until it has one
+  }
   ctx.restore();
 }
 

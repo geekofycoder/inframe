@@ -617,6 +617,70 @@ try {
   check('beside: a paste into the text box goes in at the cursor, and the text waits for Show (the slide stays)', (await sr((r) => r.querySelector('.text-box').value)) === capWords + ' 12%' && (await tx()).visible === false && (await dbg()).visible, `${await sr((r) => r.querySelector('.text-box').value)}; visible ${(await tx()).visible}`);
   await clickText('Slides');
 
+  // ---- sharing a window into the card: Chrome's picker is stood in for by a drawn window (left red, right blue, 1280x800)
+  const installFakeScreen = () => p.evaluate(() => {
+    window.screenMode = 'ok';
+    navigator.mediaDevices.getDisplayMedia = async (opts) => {
+      window.screenOpts = opts;
+      if (window.screenMode === 'cancel') throw new DOMException('Permission denied', 'NotAllowedError');
+      const c = document.createElement('canvas');
+      c.width = 1280;
+      c.height = 800;
+      const x = c.getContext('2d');
+      let n = 0;
+      const paint = () => { x.fillStyle = 'rgb(229,57,53)'; x.fillRect(0, 0, 640, 800); x.fillStyle = 'rgb(30,64,175)'; x.fillRect(640, 0, 640, 800); x.fillStyle = '#fff'; x.fillRect(0, 0, 4 + (n++ % 8), 4); };
+      paint();
+      const timer = setInterval(paint, 66);
+      const stream = c.captureStream(15);
+      const t = stream.getVideoTracks()[0];
+      Object.defineProperty(t, 'label', { value: 'Test window' });
+      const stop = t.stop.bind(t);
+      t.stop = () => { clearInterval(timer); stop(); };
+      window.screenTrack = t;
+      return stream;
+    };
+    window.endScreen = () => window.screenTrack.dispatchEvent(new Event('ended'));
+  });
+  const scr = async () => (await debug()).screen;
+  await installFakeScreen();
+  await clickText('Screen');
+  check('screen: a Screen tab offers "Share a window", with a warning about sharing the call itself; nothing is shared yet', (await tabNow()) === 'Screen' && (await sr((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Share a window' && b.offsetParent !== null) && /holds this call/.test(r.querySelector('.panel').textContent))) && (await scr()).state === 'idle');
+  await p.evaluate(() => { window.screenMode = 'cancel'; });
+  await clickText('Share a window');
+  check('screen: closing the picker shares nothing, says so plainly, and leaves the slide in the video', await waitFor(p, (k) => /Nothing was shared/.test(window[k]?.().screen.error ?? ''), DEBUG, 5000) && (await scr()).state === 'idle' && (await dbg()).shown === 'slides' && (await dbg()).visible);
+  await p.evaluate(() => { window.screenMode = 'ok'; });
+  await clickText('Share a window');
+  check('screen: choosing a window starts the share; the picker was asked to leave out this tab and whole screens, and no sound', await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.width === 1280, DEBUG, 8000) && (await scr()).name === 'Test window' && (await p.evaluate(() => window.screenOpts.selfBrowserSurface === 'exclude' && window.screenOpts.monitorTypeSurfaces === 'exclude' && window.screenOpts.audio === false)), JSON.stringify(await scr()));
+  await p.waitForTimeout(500);
+  check('screen: the panel shows a live copy of the window, and it is not in the video until Show (the slide stays)', (await sr((r) => { const t = r.querySelector('.panel [aria-label*="Test window"]'); return !!t && t.offsetParent !== null && t.width > 100; })) && (await dbg()).shown === 'slides');
+  await shot('screen-tab');
+  await clickText('Show in my video');
+  check('screen: "Show in my video" puts the window on the card, in place of the slide', await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible && !!window[k]().deck.card, DEBUG));
+  await p.waitForTimeout(900);
+  const scard = (await dbg()).card;
+  const sr1 = await region(scard, colours);
+  check('screen: it is in the video the right way round (the red half on the left), in the window\'s shape (1280 x 800), with no label', sr1.red.n > 1000 && sr1.blue.n > 1000 && sr1.red.x < sr1.blue.x && Math.abs(scard.w / scard.h - 1.6) < 0.03, JSON.stringify({ red: sr1.red, blue: sr1.blue, shape: (scard.w / scard.h).toFixed(3) }));
+  check('screen: the status says so, and the Screen tab has the dot', /your screen/.test(await status()) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Screen', await status());
+  await sr((r) => r.querySelector('.panel').focus());
+  await p.keyboard.press('+');
+  await p.keyboard.press('+');
+  await p.waitForTimeout(500);
+  const zoomed = await scr();
+  check('screen: + zooms into the window (the box on its copy), 0 shows it whole', Math.abs(zoomed.zoom - 1.5625) < 0.01 && zoomed.crop.w < 1000 && (await (async () => { await p.keyboard.press('0'); return (await scr()).zoom === 1; })()), `zoom ${zoomed.zoom}`);
+  await p.evaluate(() => window.endScreen());
+  check('screen: Chrome\'s "Stop sharing" ends it: the card leaves the video, and the panel offers to share again', await waitFor(p, (k) => window[k]?.().screen.state === 'idle' && window[k]().deck.visible === false, DEBUG, 5000) && (await sr((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Share a window' && b.offsetParent !== null))));
+  await p.waitForTimeout(700);
+  check('screen: and the video is just the camera again', (await region({ x: 0, y: 0, w: 2000, h: 2000 }, colours)).red.n < 100 && (await dbg()).card === null);
+  await clickText('Share a window');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live', DEBUG, 8000);
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible, DEBUG);
+  await clickText('Stop sharing');
+  check('screen: "Stop sharing" in the panel stops it and takes the card out of the video, and Chrome\'s share ends', await waitFor(p, (k) => window[k]?.().screen.state === 'idle' && window[k]().deck.visible === false, DEBUG, 5000) && (await p.evaluate(() => window.screenTrack.readyState)) === 'ended');
+  await clickText('Slides');
+  await clickText('Show in my video');
+  check('screen: back on Slides, the slide shows again', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG));
+
   // ---- cost, and putting it away
   await p.waitForTimeout(1500);
   const cost = (await debug()).processMs;
@@ -641,12 +705,19 @@ try {
   await waitFor(p, (k) => window[k]?.().camera && window[k]().model === 'ready', DEBUG, 90000);
   await clickText('Show in my video');
   check('close: (a slide is in the video before closing)', await waitFor(p, (k) => window[k]?.().deck?.visible && !!window[k]().deck.card, DEBUG));
+  await installFakeScreen();
+  await clickText('Screen');
+  await clickText('Share a window');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live', DEBUG, 8000);
+  await clickText('Show in my video');
+  check('close: (a shared window is in the video before closing)', await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible && !!window[k]().deck.card, DEBUG));
   await p.waitForTimeout(600);
   const hd2 = await headAt();
   await p.mouse.click(hd2.x, hd2.y); // folded, to see that the fresh panel is not
   check('close: the title bar has a × to close it, named for screen readers', await sr((r) => r.querySelector('.close')?.getAttribute('aria-label') === 'Close InFrame' && r.querySelector('.close').offsetParent !== null));
   await shot('close-button');
   await sr((r) => r.querySelector('.close').click());
+  check('close: × lets go of the shared window (Chrome\'s share ends)', await waitFor(p, () => window.screenTrack?.readyState === 'ended', null, 5000));
   check('close: × takes the panel off the page and closes the tool', await waitFor(p, ([id, k]) => !document.getElementById(id) && window[k]?.().open === false, [PANEL, DEBUG]));
   await p.waitForTimeout(500);
   const framesAtClose = (await debug()).frames;

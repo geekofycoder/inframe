@@ -21,12 +21,14 @@ import { decodePictures, drawSlide, slideScale } from '../sheet/draw-sheet.ts';
 import type { Rect, Slide } from '../sheet/types.ts';
 import { decodePicture, PictureError } from './clip.ts';
 import type { Level } from './clip.ts';
-import { clampCenter, mirroredBox, paintCard, roundRect } from './card-draw.ts';
+import { clampCenter, mirroredBox, paintCard, paintSource, roundRect } from './card-draw.ts';
+import { ScreenShare } from './screen.ts';
+import type { ScreenInfo } from './screen.ts';
 
 export type Place = 'left' | 'centre' | 'right';
 export type Mode = 'entire' | 'specific';
-/** What the card shows: the open file's slides, or the pasted picture. */
-export type Source = 'slides' | 'picture';
+/** What the card shows: the open file's slides, the pasted picture, or a shared window. */
+export type Source = 'slides' | 'picture' | 'screen';
 
 export interface PictureInfo {
   state: 'empty' | 'reading' | 'ready' | 'error';
@@ -90,6 +92,7 @@ export interface DeckInfo {
   /** What the card shows (when visible), or last showed. */
   shown: Source;
   pic: PictureInfo;
+  screen: ScreenInfo;
 }
 
 interface Rendered {
@@ -149,6 +152,7 @@ export class Deck {
   private picError = '';
   private picName = '';
   private picGen = 0;
+  readonly screen: ScreenShare;
   private alpha = 0;
   private last = 0;
   private reduce: boolean;
@@ -161,6 +165,12 @@ export class Deck {
   constructor(onChange: () => void, reduceMotion: boolean) {
     this.onChange = onChange;
     this.reduce = reduceMotion;
+    this.screen = new ScreenShare(
+      () => this.onChange(),
+      () => {
+        if (this.source === 'screen') this.hide(); // Chrome's "Stop sharing": the card leaves the video
+      },
+    );
   }
 
   // ------------------------------------------------------------------ opening a file
@@ -285,6 +295,7 @@ export class Deck {
     this.pic = null;
     this.picGen++;
     this.picState = 'empty';
+    this.screen.stop();
     this.onChange = () => {};
   }
 
@@ -326,6 +337,7 @@ export class Deck {
 
   private hasContent(source: Source): boolean {
     if (source === 'picture') return !!this.pic;
+    if (source === 'screen') return this.screen.ready();
     return this.state === 'ready' && this.slides.length > 0;
   }
 
@@ -382,6 +394,33 @@ export class Deck {
     const p = this.pic;
     if (!p) return;
     p.target = { x: 0, y: 0, w: p.width, h: p.height };
+    this.onChange();
+  }
+
+  // ------------------------------------------------------------------ a shared window
+
+  screenZoomTo(z: number, around?: { x: number; y: number }): void {
+    const s = this.screen;
+    if (!s.width) return;
+    s.target = zoomRect(s.target, z, around, s.width, s.height);
+    this.onChange();
+  }
+
+  screenZoomBy(factor: number, around?: { x: number; y: number }): void {
+    const s = this.screen;
+    if (s.width) this.screenZoomTo((s.width / s.target.w) * factor, around);
+  }
+
+  screenCentreOn(x: number, y: number): void {
+    const s = this.screen;
+    if (!s.width) return;
+    s.target = clampRect({ ...s.target, x: x - s.target.w / 2, y: y - s.target.h / 2 }, s.width, s.height);
+    this.onChange();
+  }
+
+  screenHome(): void {
+    const s = this.screen;
+    if (s.width) s.target = { x: 0, y: 0, w: s.width, h: s.height };
     this.onChange();
   }
 
@@ -672,6 +711,7 @@ export class Deck {
       snapshot: this.mode === 'specific' ? this.snapshot : -1,
       shown: this.source,
       pic: this.pictureInfo(),
+      screen: this.screen.info(),
     };
   }
 
@@ -722,7 +762,8 @@ export class Deck {
     this.aspect = width / height;
     this.frameSize = { w: width, h: height };
 
-    let levels: Level[];
+    let levels: Level[] = [];
+    let video: HTMLVideoElement | null = null;
     let crop: Rect;
     let label: string | null = null;
     const wantSize = this.size;
@@ -734,6 +775,16 @@ export class Deck {
       crop = this.crop;
       levels = r.levels;
       label = `${slide.name}  ·  ${this.index + 1} of ${this.slides.length}`;
+    } else if (this.source === 'screen') {
+      const s = this.screen;
+      if (!s.ready()) {
+        this.lastCard = null;
+        return false;
+      }
+      s.fit();
+      s.crop = ease(s.crop, s.target);
+      crop = s.crop;
+      video = s.source;
     } else {
       const p = this.pic;
       if (!p) return false;
@@ -771,7 +822,8 @@ export class Deck {
     const y = this.shownCenter.y * height - H / 2;
     const card = { x, y, w: W, h: H };
     this.lastCard = card;
-    paintCard(ctx, levels, crop, card, this.alpha, height);
+    if (video) paintSource(ctx, video, crop, card, this.alpha, height);
+    else paintCard(ctx, levels, crop, card, this.alpha, height);
 
     if (label === null) return true;
     // the slide's name and where it is in the file, small, above the card

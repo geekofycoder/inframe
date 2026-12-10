@@ -3,7 +3,7 @@
 // is drawn on a card beside the person (deck.ts) before the frame goes on to Meet. Everyone in the call sees it, because it is
 // part of the video. Files are read in this browser; nothing is uploaded.
 //
-// The main card shows slides or a pasted picture (clip.ts, paste-panel.ts): one at a time, the one last shown. Pasted or typed
+// The main card shows slides, a pasted picture (clip.ts, paste-panel.ts) or a shared window (screen.ts): one at a time, the one last shown. Pasted or typed
 // text is its own card (text-card.ts), with its own words and place, alone or beside the main card.
 // The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). Everything else (opening a file,
 // showing and hiding, changing slide, zooming, the card's size and place, snapshots of part of a slide) is the mouse and the
@@ -216,6 +216,16 @@ import type { Panel, PanelInfo } from './panel.ts';
       hideIf: (source) => deck.hideIf(source),
       openPicture: (blob, name) => void deck.openPicture(blob, name),
       togglePicture: () => deck.toggle('picture'),
+      screenStart: () => void deck.screen.start(),
+      screenStop: () => {
+        deck.screen.stop();
+        deck.hideIf('screen');
+      },
+      toggleScreen: () => deck.toggle('screen'),
+      screenZoomTo: (z) => deck.screenZoomTo(z),
+      screenZoomBy: (f, at) => deck.screenZoomBy(f, at),
+      screenCentreOn: (x, y) => deck.screenCentreOn(x, y),
+      screenHome: () => deck.screenHome(),
       pictureZoomTo: (z) => deck.pictureZoomTo(z),
       pictureZoomBy: (f, at) => deck.pictureZoomBy(f, at),
       pictureCentreOn: (x, y) => deck.pictureCentreOn(x, y),
@@ -261,7 +271,7 @@ import type { Panel, PanelInfo } from './panel.ts';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
       } else if (anyVisible()) {
         const d = deck.info();
-        const main = !deck.visible ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : 'Presenting';
+        const main = !deck.visible ? 'Showing text' : d.shown === 'picture' ? 'Showing a picture' : d.shown === 'screen' ? 'Showing your screen' : 'Presenting';
         status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : deck.visible && text.visible ? `${main} + text` : main;
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready') status = 'Presenting (hands loading…)';
@@ -309,6 +319,7 @@ import type { Panel, PanelInfo } from './panel.ts';
             const c = text.info();
             return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
+          screen: { state: d.screen.state, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },

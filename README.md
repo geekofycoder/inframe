@@ -37,7 +37,7 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Text and pictures
 
-The panel has three tabs: **Slides**, **Text** and **Picture**. The main card shows slides or a picture, whatever you last
+The panel has four tabs: **Slides**, **Text**, **Picture** and **Screen**. The main card shows slides, a picture or a shared window, whatever you last
 pressed **Show in my video** for; it keeps its place. **Text** is its own card, alone or beside the slide or picture; a dot on
 each tab marks what is showing (so up to two dots).
 
@@ -51,6 +51,12 @@ each tab marks what is showing (so up to two dots).
 - **Picture**: copy a screenshot (Mac ⌘⌃⇧4, Windows Windows key+Shift+S) or any picture, click the panel and paste, or drop or
   choose one, then **Show in my video**. Zoom into part of it as with slides. PNG, JPEG, WebP, GIF (first frame) and BMP; not
   iPhone HEIC photos or SVG drawings.
+- **Screen**: **Share a window** opens Chrome's own picker (a window or a browser tab; whole screens and the Meet tab itself are
+  left out, and no sound). The window's live picture shows in the panel with a box round the part that is in the video (drag it,
+  scroll or use + − 0 to zoom, because small text is soft at video size); **Show in my video** puts it on the card beside you.
+  Nothing reaches the call until you press Show. **Stop sharing**, or Chrome's own "Stop sharing" bar, ends it and the card
+  leaves the video; × lets go of it too. Do not pick the browser window that holds the call: it shows the video inside itself.
+  Not known until tried on a real call: whether Meet's page lets a bookmark ask for a window (the panel says so if not).
 - A paste on the panel goes to Text when the clipboard has words, else to Picture when it has a picture; a dropped picture goes
   to Picture, a dropped .pptx or .xlsx to Slides. Nothing pasted goes into the video until you press Show (a clipboard can hold
   something private): pasted into a tab that is in the video, the card leaves the video until you press Show again. Typing in
@@ -134,7 +140,7 @@ position after a reload), the camera stand-in and MediaPipe on the page's thread
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
 modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
-running), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+running), sharing a window (a stand-in for Chrome's picker: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
 the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and

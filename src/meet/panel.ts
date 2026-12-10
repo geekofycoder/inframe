@@ -6,8 +6,8 @@
 // the title bar shows when they do. Drag the title bar to move the panel (the arrow keys on it move it too); click it to fold.
 // The × at its right closes the tool (main.ts lets everything go); the bookmark opens a fresh one.
 //
-// Three tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts). The main card shows the slides or the picture (the last
-// shown); the text is its own card, which can show beside it. A dot on a tab marks what is in the video. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
+// Four tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts) and Screen (screen-panel.ts). The main card shows the slides,
+// the picture or a shared window (the last shown); the text is its own card, which can show beside it. A dot on a tab marks what is in the video. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
 // words, else to Picture when it has a picture; a dropped picture goes to Picture, a dropped .pptx or .xlsx to Slides. Pasted
 // or dropped text or pictures are never shown until Show: if that tab is in the video, the card is taken out first.
 
@@ -16,6 +16,8 @@ import { createDeckSection } from './deck-panel.ts';
 import type { DeckActions } from './deck-panel.ts';
 import type { DeckInfo, Source } from './deck.ts';
 import { createPictureSection, createTextSection } from './paste-panel.ts';
+import { createScreenSection } from './screen-panel.ts';
+import type { ScreenActions } from './screen-panel.ts';
 import type { PasteActions, TextCardActions } from './paste-panel.ts';
 import type { TextCardInfo } from './text-card.ts';
 import { looksLikePicture } from './clip.ts';
@@ -36,7 +38,7 @@ export interface TextActions extends TextCardActions {
   resizeShown(factor: number): void;
 }
 
-export interface PanelActions extends DeckActions, PasteActions {
+export interface PanelActions extends DeckActions, PasteActions, ScreenActions {
   /** The × in the title bar. */
   close(): void;
   /** "Lock my gestures" / "Unlock my gestures" (and the L key). */
@@ -112,6 +114,7 @@ export function createPanel(actions: PanelActions): Panel {
   const deck = createDeckSection(actions, root);
   const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
+  const screen = createScreenSection(actions);
 
   // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
   const tabList = el('div', 'tabs');
@@ -119,7 +122,7 @@ export function createPanel(actions: PanelActions): Panel {
   type Tab = Source | 'text';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement }>();
   let tab: Tab = 'slides';
-  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section]] as const) {
+  for (const [name, key, section] of [['Slides', 'slides', deck.section], ['Text', 'text', text.section], ['Picture', 'picture', picture.section], ['Screen', 'screen', screen.section]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -222,7 +225,7 @@ export function createPanel(actions: PanelActions): Panel {
   lock.type = 'button';
   lock.title = 'Stops your hands moving or resizing the card (L). Press again to use them.';
   lock.addEventListener('click', () => actions.toggleLock());
-  body.append(tabList, hint, deck.section, text.section, picture.section, lock, previewBlock, foot);
+  body.append(tabList, hint, deck.section, text.section, picture.section, screen.section, lock, previewBlock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -245,7 +248,7 @@ export function createPanel(actions: PanelActions): Panel {
     if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
     const lockKey = (e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (lockKey) actions.toggleLock();
-    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : picture.onKey(e));
+    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'screen' ? screen.onKey(e) : picture.onKey(e));
     if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
@@ -406,6 +409,7 @@ export function createPanel(actions: PanelActions): Panel {
       deck.destroy();
       text.destroy();
       picture.destroy();
+      screen.destroy();
       gone.abort();
       sizeWatch.disconnect();
       host.remove();
@@ -417,6 +421,7 @@ export function createPanel(actions: PanelActions): Panel {
       deck.update(info.deck);
       text.update({ text: info.text.text, on: info.text.visible, place: info.text.place, vplace: info.text.vplace });
       picture.update(info.deck);
+      screen.update(info.deck);
       const anyVisible = info.deck.visible || info.text.visible;
       lock.textContent = info.locked ? 'Unlock my gestures' : 'Lock my gestures';
       lock.setAttribute('aria-pressed', String(info.locked));

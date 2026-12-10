@@ -57,12 +57,14 @@ export function renderInstructions(root: HTMLElement): void {
 
       <section class="block">
         <h2>Text and pictures</h2>
-        <p>Besides slides, the panel has a Text tab and a Picture tab. The main card shows the slide or the picture: whatever you last pressed Show in my video for. Text is its own card, beside it or alone. The cards stay where you put them, and a dot on a tab marks what is showing.</p>
+        <p>Besides slides, the panel has a Text tab, a Picture tab and a Screen tab. The main card shows the slide, the picture or a window you share: whatever you last pressed Show in my video for. Text is its own card, beside it or alone. The cards stay where you put them, and a dot on a tab marks what is showing.</p>
         <dl>
           <dt>Text</dt>
           <dd>Paste or type text in the box, choose a font, a size and an alignment, then press Show in my video. It appears on its own white card with dark writing, at the bottom in the middle at first (Left, Centre, Right and Top, Middle, Bottom move it), and changes as you change it. Long text is made smaller to fit the video. Only plain text is kept: bold, colours and bullets are dropped, line breaks are kept.</dd>
           <dt>Picture</dt>
           <dd>Copy a screenshot (on a Mac ⌘⌃⇧4, on Windows Windows key+Shift+S) or any picture, click the panel and paste (⌘V or Ctrl+V), or drop a picture on it. Press Show in my video. You can zoom into part of it, as with slides. PNG, JPEG, WebP and GIF work; iPhone HEIC photos and SVG drawings do not.</dd>
+          <dt>Screen</dt>
+          <dd>Press Share a window and choose a window or a browser tab in Chrome's box. Its live picture shows in the panel; press Show in my video to put it on the card beside you. You can zoom into part of it, as small text is soft at video size. Stop sharing, or Chrome's own Stop sharing bar, takes it out of your video. Do not choose the browser window that holds the call: it would show your video back inside itself.</dd>
         </dl>
         <p>A paste anywhere on the panel goes to Text when you copied words, and to Picture when you copied a picture. It is never shown until you press Show, as a clipboard can hold something private: if that tab is in your video when you paste, the card leaves the video until you press Show again. Typing in the text box changes the video as you type. Nothing you paste is saved: closing with × or reloading Meet clears it. A paste into Meet's chat is left alone.</p>
       </section>
