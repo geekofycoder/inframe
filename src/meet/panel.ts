@@ -17,6 +17,10 @@ import { createDeckSection } from './deck-panel.ts';
 import type { DeckActions } from './deck-panel.ts';
 import type { DeckInfo, Source } from './deck.ts';
 import { createPictureSection, createTextSection } from './paste-panel.ts';
+import { createLaserRow, createModeSwitch, createPresenterSection } from './presenter-panel.ts';
+import type { FaceStatus, PresenterActions } from './presenter-panel.ts';
+import type { LaserInfo } from './laser.ts';
+import type { PresenterInfo } from './presenter.ts';
 import { createScreenSection } from './screen-panel.ts';
 import type { ScreenActions } from './screen-panel.ts';
 import type { PasteActions, TextCardActions } from './paste-panel.ts';
@@ -31,6 +35,11 @@ export interface PanelInfo {
   locked: boolean;
   deck: DeckInfo;
   text: TextCardInfo;
+  /** Presentation mode and the presenter bubble, and what the face model is doing. */
+  presenter: PresenterInfo;
+  face: FaceStatus;
+  /** The finger laser pointer (presentation mode). */
+  laser: LaserInfo;
 }
 
 /** The text card: the Text tab's controls, and the preview's drag and scroll. */
@@ -46,6 +55,8 @@ export interface PanelActions extends DeckActions, PasteActions, ScreenActions {
   toggleLock(): void;
   /** The text card (its own card, beside the slide or picture). */
   text: TextActions;
+  /** Presentation mode: the switch at the top, and the "You" tab (the bubble). */
+  presenter: PresenterActions;
 }
 
 export interface Panel {
@@ -61,6 +72,10 @@ export interface Panel {
   cardAt(card: { x: number; y: number; w: number; h: number } | null, frame: { w: number; h: number } | null): void;
   /** Whether the panel has focus, so its keys work. */
   keysActive(): boolean;
+  /** The live copy of the camera on the You tab: draw a frame on it a few times a second while `cameraShown()`, then call `camera`. */
+  cameraCanvas: HTMLCanvasElement;
+  cameraShown(): boolean;
+  camera(info: PresenterInfo): void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -111,8 +126,11 @@ export function createPanel(actions: PanelActions): Panel {
   closeButton.setAttribute('aria-label', `Close ${BRAND.name}`);
   closeButton.title = `Close ${BRAND.name}: your video goes back to the camera and the file is let go. Click the bookmark to start again.`;
   closeButton.addEventListener('click', () => actions.close());
+  // minimise: folds the panel to its title bar, as a click on the title bar does; pressed again it opens
+  const minButton = el('button', 'min');
+  minButton.type = 'button';
   const bar = el('div', 'bar');
-  bar.append(head, closeButton);
+  bar.append(head, minButton, closeButton);
 
   const hint = el('p', 'hint');
   hint.setAttribute('role', 'status');
@@ -121,14 +139,20 @@ export function createPanel(actions: PanelActions): Panel {
   const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
   const screen = createScreenSection(actions);
+  const you = createPresenterSection(actions.presenter);
+  const laserRow = createLaserRow(actions.presenter);
+  const modeSwitch = createModeSwitch((presentation) => {
+    actions.presenter.setOn(presentation);
+    setTab(presentation ? 'you' : tab === 'you' ? 'text' : tab); // into presentation mode: set up the bubble; back: the tabs as they were
+  });
 
   // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
   const tabList = el('div', 'tabs');
   tabList.setAttribute('role', 'tablist');
-  type Tab = Source | 'text';
+  type Tab = Source | 'text' | 'you';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement }>();
   let tab: Tab = 'text';
-  for (const [name, key, section] of [['Text', 'text', text.section], ['Screen', 'screen', screen.section], ['Picture', 'picture', picture.section], ['Slides', 'slides', deck.section]] as const) {
+  for (const [name, key, section] of [['Text', 'text', text.section], ['Screen', 'screen', screen.section], ['Picture', 'picture', picture.section], ['Slides', 'slides', deck.section], ['You', 'you', you.section]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -188,6 +212,7 @@ export function createPanel(actions: PanelActions): Panel {
   // the card can be dragged on the preview, and resized by scrolling on it; the preview is not mirrored, so it moves the way the mouse does
   // (the text is drawn on top, so it is the one under the mouse where they overlap)
   let deckNow: DeckInfo | null = null;
+  let presenterNow: PresenterInfo | null = null;
   let textNow: TextCardInfo | null = null;
   const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | null => {
     const b = preview.getBoundingClientRect();
@@ -198,7 +223,7 @@ export function createPanel(actions: PanelActions): Panel {
       return x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h;
     };
     if (textNow?.visible && hit(textNow.card, textNow.frame)) return 'text';
-    if (deckNow?.visible && hit(deckNow.card, deckNow.frame)) return 'deck';
+    if (deckNow?.visible && !deckNow.presenting && hit(deckNow.card, deckNow.frame)) return 'deck'; // in presentation mode it fills the video: nothing to drag
     return null;
   };
   let previewDrag: { id: number; x: number; y: number; card: 'text' | 'deck' } | null = null;
@@ -246,7 +271,7 @@ export function createPanel(actions: PanelActions): Panel {
   /** Puts the handles on the main card as the preview shows it. */
   function placeGrips(): void {
     const d = deckNow;
-    const c = d?.visible && d.card && d.frame ? d.card : null;
+    const c = d?.visible && !d.presenting && d.card && d.frame ? d.card : null;
     handles.hidden = !c || !previewOpen;
     if (!c || !d?.frame) return;
     const f = d.frame;
@@ -316,7 +341,7 @@ export function createPanel(actions: PanelActions): Panel {
   const help = el('ul', 'help');
   for (const line of [
     `Click the panel to use the keys: ← → slide, ↑ ↓ size, + − zoom, P show or hide, S snapshot, E mode, L lock your hands. ${mac ? '⌘V' : 'Ctrl+V'} pastes text or a picture.`,
-    'Hold up two fingers and move your hand to move the card nearest it. Pinch with both hands and spread them to make it bigger.',
+    'Hold up two fingers and move your hand to move the card nearest it. Pinch with both hands and spread them to make it bigger. In presentation mode, Laser pointer puts a red dot in the video that follows your hand (and locks the other gestures).',
     'Your own Meet preview is a mirror. Others see everything the right way round.',
   ]) help.append(el('li', undefined, line));
   foot.append(help);
@@ -328,7 +353,7 @@ export function createPanel(actions: PanelActions): Panel {
   const lockLabel = el('span');
   let lockedShown: boolean | null = null;
   lock.addEventListener('click', () => actions.toggleLock());
-  body.append(tabList, hint, deck.section, text.section, picture.section, screen.section, lock, previewBlock, foot);
+  body.append(modeSwitch.row, laserRow.row, tabList, hint, deck.section, text.section, picture.section, screen.section, you.section, lock, previewBlock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -343,7 +368,7 @@ export function createPanel(actions: PanelActions): Panel {
   });
   card.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t === head || t === closeButton) return; // the title bar's arrow keys move the panel (its own handler)
+    if (t === head || t === closeButton || t === minButton) return; // the title bar's arrow keys move the panel (its own handler)
     if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement) {
       if (t.type === 'range' || t instanceof HTMLSelectElement) e.stopPropagation(); // a slider or list keeps its own arrow keys
       return;
@@ -351,7 +376,7 @@ export function createPanel(actions: PanelActions): Panel {
     if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
     const lockKey = (e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (lockKey) actions.toggleLock();
-    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'screen' ? screen.onKey(e) : picture.onKey(e));
+    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'screen' ? screen.onKey(e) : tab === 'you' ? false : picture.onKey(e));
     if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
@@ -426,8 +451,13 @@ export function createPanel(actions: PanelActions): Panel {
   const setOpen = (open: boolean): void => {
     card.classList.toggle('closed', !open);
     head.setAttribute('aria-expanded', String(open));
+    minButton.replaceChildren(icon(open ? 'minimize' : 'chevron', 14));
+    const say = open ? `Minimise ${BRAND.name}: fold it up to its title bar` : `Open ${BRAND.name}`;
+    minButton.setAttribute('aria-label', say);
+    minButton.title = say;
     keepInView();
   };
+  minButton.addEventListener('click', () => setOpen(card.classList.contains('closed')));
 
   // ---- moving the panel: drag the title bar (or use the arrow keys on it). The spot is remembered, and the panel goes back
   // to it whenever its size changes (pushed in by the window's edge while it is tall, it returns when it is shorter again).
@@ -513,6 +543,7 @@ export function createPanel(actions: PanelActions): Panel {
       text.destroy();
       picture.destroy();
       screen.destroy();
+      you.destroy();
       gone.abort();
       sizeWatch.disconnect();
       host.remove();
@@ -525,7 +556,17 @@ export function createPanel(actions: PanelActions): Panel {
       placeGrips();
     },
     keysActive: () => card.matches(':focus-within') && !deck.pickerOpen() && !card.classList.contains('typing'),
+    cameraCanvas: you.cameraCanvas,
+    cameraShown: () => !card.classList.contains('closed') && tab === 'you' && !!presenterNow?.on,
+    camera: (info) => you.drawCamera(info),
     update(info) {
+      presenterNow = info.presenter;
+      modeSwitch.update(info.presenter.on);
+      card.dataset.mode = info.presenter.on ? 'presentation' : 'normal';
+      tabs.get('you')!.button.hidden = !info.presenter.on;
+      if (!info.presenter.on && tab === 'you') setTab('text'); // closed by another way (the tool restarted)
+      you.update(info.presenter, info.face);
+      laserRow.update(info.laser);
       deck.update(info.deck);
       text.update({ text: info.text.text, on: info.text.visible, place: info.text.place, vplace: info.text.vplace });
       picture.update(info.deck);
@@ -538,12 +579,12 @@ export function createPanel(actions: PanelActions): Panel {
       }
       lock.setAttribute('aria-pressed', String(info.locked));
       lock.classList.toggle('on', info.locked);
-      lock.hidden = !anyVisible && !info.locked; // only while something is in the video (the panel stays short)
-      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : info.deck.visible && info.deck.shown === k);
+      lock.hidden = (!anyVisible && !info.locked) || (info.presenter.on && info.laser.on); // only while something is in the video (the panel stays short); with the laser on the hands are the laser, nothing to lock
+      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : k === 'you' ? info.presenter.on && info.deck.visible : info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
       textNow = info.text;
       previewBlock.hidden = !anyVisible;
-      preview.title = anyVisible ? 'Drag a card here to move it. Scroll on it to resize it. Drag the dots on its corners and sides to resize it or change its shape.' : '';
+      preview.title = !anyVisible ? '' : info.presenter.on && !info.text.visible ? 'What others see' : 'Drag a card here to move it. Scroll on it to resize it. Drag the dots on its corners and sides to resize it or change its shape.';
       placeGrips();
       card.dataset.state = info.state;
       statusText.textContent = info.status;
@@ -561,13 +602,16 @@ const CSS = `
   button { font: inherit; color: inherit; touch-action: manipulation; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .panel { position: fixed; top: 16px; left: 16px; z-index: 2147483646; width: 296px; max-height: calc(100vh - 32px); overflow: auto; outline: none; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--raise-2) transparent;
+  .panel { position: fixed; top: 16px; left: 16px; z-index: 2147483646; width: 296px; max-height: calc(100vh - 32px); overflow-x: hidden; overflow-y: auto; outline: none; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--raise-2) transparent;
     color: var(--ink); background: var(--bg); border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3);
     font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; text-align: left; }
   .panel:focus-within { box-shadow: 0 0 0 1px rgba(138,180,248,.5), 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.3); }
   .panel.dragging { box-shadow: 0 0 0 1px var(--line), 0 20px 44px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.4); }
   .panel.dropping { box-shadow: 0 0 0 2px var(--accent), 0 12px 32px rgba(0,0,0,.45); }
   .panel.closed .body { display: none; }
+  /* presenting: the panel is there but lets the video behind it show until you reach for it (hover, or focus inside it) */
+  .panel[data-mode="presentation"] { transition: opacity 120ms var(--ease); }
+  .panel[data-mode="presentation"]:not(:hover):not(:focus-within):not(.dragging) { opacity: .34; transition: opacity 260ms var(--ease) 450ms; }
 
   .bar { display: flex; align-items: center; padding-right: 10px; }
   .head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; padding: 13px 8px 13px 16px; cursor: grab; touch-action: none; user-select: none; border-radius: 14px; }
@@ -576,34 +620,47 @@ const CSS = `
   .panel.dragging .head { cursor: grabbing; }
   .title { font-weight: 600; font-size: 14px; letter-spacing: -.01em; }
   .status-text { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: 12px; }
-  .close { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); cursor: pointer; transition: background-color 150ms, color 150ms; }
-  .close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .close, .min { all: unset; box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); cursor: pointer; transition: transform 140ms var(--ease), background-color 150ms, color 150ms; }
+  .close:active, .min:active { transform: scale(.94); }
+  .close:focus-visible, .min:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .min { margin-right: 2px; }
 
-  .body { display: grid; gap: 14px; padding: 0 16px 16px; }
-  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--line); }
-  .tab { all: unset; box-sizing: border-box; text-align: center; padding: 7px 4px 9px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: color 150ms, border-color 150ms; }
+  /* one column that nothing can widen: a long label or a wide font shrinks inside it, it never pushes the panel's edge out (Meet's font is wider than the system's) */
+  .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 16px 16px; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tab { all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; padding: 7px 2px 9px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: color 150ms, border-color 150ms; }
   .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
   .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
   .tab.live:not([aria-selected="true"]) { color: var(--accent); }
+  .modes { margin-top: 2px; }
+  /* presentation mode: what you show fills the video, so the card's size, shape and place do not apply */
+  .panel[data-mode="presentation"] .normal-only { display: none !important; }
+  .panel:not([data-mode="presentation"]) .presenting-only { display: none !important; }
+  .laser { display: grid; gap: 6px; }
+  .laser-line { display: flex; gap: 6px; }
+  .laser-line .small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .laser-line .small:first-child { flex: 1 1 0; }
+  .laser-line .small[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 
   .deck, .ready, .view { display: grid; gap: 12px; }
   .hint { margin: 0; padding: 9px 11px; border-radius: 8px; background: var(--raise); color: var(--ink-2); font-size: 12px; }
   .panel[data-state="error"] .hint { color: var(--danger); }
   .note { margin: 0; color: var(--ink-2); font-size: 12px; }
 
-  .main { height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; transition: transform 140ms var(--ease), background-color 150ms, color 150ms; }
+  .main { height: 36px; padding: 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; transition: transform 140ms var(--ease), background-color 150ms, color 150ms; }
   .main[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
   .main:disabled { background: var(--raise); color: var(--ink-3); cursor: default; }
   .small { height: 28px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--raise); color: var(--ink); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform 140ms var(--ease), background-color 150ms, color 150ms; }
   .small.primary { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
   .small:disabled { opacity: .4; cursor: default; }
   .small.wide { width: 100%; }
+  .small.wide[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
   .main:active:not(:disabled), .small:active:not(:disabled), .lock:active, .seg:active { transform: scale(.97); }
   @media (hover: hover) and (pointer: fine) {
     .main:not(:disabled):hover { filter: brightness(1.07); }
     .small:not(:disabled):hover { background: var(--raise-2); }
     .small.primary:hover { background: var(--accent); filter: brightness(1.07); }
-    .close:hover { background: var(--raise); color: var(--ink); }
+    .close:hover, .min:hover { background: var(--raise); color: var(--ink); }
     .tab:hover { color: var(--ink); }
     .group .small:hover, .seg:hover { color: var(--ink); background: transparent; }
     .link:hover { text-decoration: underline; }
@@ -636,6 +693,7 @@ const CSS = `
   .select { width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--raise); color: var(--ink); font: inherit; }
   .text-preview { display: block; justify-self: center; border-radius: 6px; box-shadow: 0 0 0 1px var(--line); }
 
+  .drop > * { max-width: 100%; min-width: 0; }
   .drop { display: grid; justify-items: center; gap: 8px; padding: 18px 14px; border: 1px dashed rgba(255,255,255,.18); border-radius: 12px; text-align: center; transition: border-color 150ms, background-color 150ms; }
   .drop-title { margin: 0; font-weight: 600; text-wrap: balance; }
   .drop-text { margin: 0; color: var(--ink-2); font-size: 12px; text-wrap: pretty; }
@@ -650,7 +708,7 @@ const CSS = `
   .nav-btn { width: 28px; padding: 0; display: grid; place-items: center; }
   .slide-name { min-width: 0; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .thumb-box { display: flex; justify-content: center; }
-  .thumb { display: block; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); cursor: grab; touch-action: none; }
+  .thumb { display: block; max-width: 100%; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); cursor: grab; touch-action: none; }
   .thumb:active { cursor: grabbing; }
   .strip { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .snap { position: relative; border-radius: 9px; background: var(--raise); }
@@ -710,5 +768,5 @@ const CSS = `
   .picker-foot .note { flex: 1; }
   .picker-foot .main { height: 32px; }
 
-  @media (prefers-reduced-motion: reduce) { .main, .small, .lock, .seg, .preview-label svg, .foot summary::before { transition-property: background-color, color; } .main:active, .small:active, .lock:active, .seg:active { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .main, .small, .lock, .seg, .close, .min, .preview-label svg, .foot summary::before { transition-property: background-color, color; } .main:active, .small:active, .lock:active, .seg:active, .close:active, .min:active { transform: none; } }
 `;

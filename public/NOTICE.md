@@ -14,6 +14,9 @@ published with the site as well as being in the repository.
 - **Hand landmarker model** (Google, Apache-2.0): `models/hand_landmarker.task`.
   Source: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
   SHA-256 `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1`.
+- **Face detector model** (BlazeFace short range, Google, Apache-2.0): `models/blaze_face_short_range.tflite` (229,746 bytes).
+  Source: https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+  SHA-256 `b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f`. It finds your face when "Follow my face" is on.
 - **The samples** (`sample-deck.pptx`, `sample-dashboard.xlsx`) are made by this project's `scripts/build-sample-deck.py` and
   `scripts/build-sample-dashboard.py`. Their names and numbers are invented.
 

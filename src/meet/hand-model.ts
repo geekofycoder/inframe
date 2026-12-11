@@ -1,24 +1,11 @@
-// The hand model, run on the page's own thread. Meet's page rules refuse a worker made from a downloaded script, so this does
-// what the Gesture Reactions for Meet bookmark does: it downloads MediaPipe's modules as text and runs them from blob:
-// addresses, and tells MediaPipe to use the WebAssembly glue loaded that way instead of adding a <script> tag, which Meet
-// refuses. The model and the WebAssembly file are plain downloads, which Meet allows.
+// The hand model, run on the page's own thread (see vision.ts for how MediaPipe is loaded under Meet's page rules).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { RawHandLike } from '../common/hand-input.ts';
+import { makeTask } from './vision.ts';
+import type { ModelState, Vision } from './vision.ts';
 
-export type ModelState = 'idle' | 'loading' | 'ready' | 'error';
-
-/** Downloads a module as text and imports it from a blob: address. */
-export async function importViaBlob(url: string): Promise<any> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not download ${url} (HTTP ${response.status})`);
-  const blobUrl = URL.createObjectURL(new Blob([await response.text()], { type: 'text/javascript' }));
-  try {
-    return await import(/* @vite-ignore */ blobUrl);
-  } finally {
-    URL.revokeObjectURL(blobUrl);
-  }
-}
+export type { ModelState } from './vision.ts';
 
 export class HandModel {
   state: ModelState = 'idle';
@@ -34,25 +21,24 @@ export class HandModel {
     return this.state === 'ready';
   }
 
-  /** `vendorUrl` is the address of the site's vendor/ folder, ending in "/", and `modelUrl` the hand model. */
-  async load(vendorUrl: string, modelUrl: string, importModule: (url: string) => Promise<any> = importViaBlob): Promise<void> {
+  /** `vision` is MediaPipe's code (vision.ts), and `modelUrl` the hand model. */
+  async load(vision: Promise<Vision>, modelUrl: string): Promise<void> {
     if (this.closed || this.state === 'loading' || this.state === 'ready') return;
     this.state = 'loading';
     try {
-      const factory = (await importModule(vendorUrl + 'mediapipe-module/vision_wasm_module_internal.js')).default;
-      const tasks = await importModule(vendorUrl + 'mediapipe-module/vision_bundle.mjs');
-      const fileset = { wasmLoaderPath: '', wasmBinaryPath: vendorUrl + 'mediapipe-module/vision_wasm_module_internal.wasm' };
+      const v = await vision;
       for (const delegate of ['GPU', 'CPU']) {
-        (globalThis as any).ModuleFactory = factory; // MediaPipe clears it after each use
         try {
-          this.landmarker = await tasks.HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: modelUrl, delegate },
-            runningMode: 'VIDEO',
-            numHands: 2,
-            minHandDetectionConfidence: 0.6,
-            minHandPresenceConfidence: 0.6,
-            minTrackingConfidence: 0.6,
-          });
+          this.landmarker = await makeTask(v, () =>
+            v.tasks.HandLandmarker.createFromOptions(v.fileset, {
+              baseOptions: { modelAssetPath: modelUrl, delegate },
+              runningMode: 'VIDEO',
+              numHands: 2,
+              minHandDetectionConfidence: 0.6,
+              minHandPresenceConfidence: 0.6,
+              minTrackingConfidence: 0.6,
+            }),
+          );
           this.delegate = delegate;
           if (this.closed) {
             this.landmarker.close(); // the tool was closed while the model loaded

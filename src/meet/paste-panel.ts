@@ -546,6 +546,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   const ready = el('div', 'ready');
   ready.hidden = true;
   const adjust = el('div', 'adjust');
+  adjust.classList.add('normal-only');
   adjust.append(sizeRow, shape.row, place.row);
   const look = el('div', 'view');
   look.append(thumbBox, zoomRow);

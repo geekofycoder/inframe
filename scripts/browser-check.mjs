@@ -98,7 +98,7 @@ try {
   await pageCtx.close();
 
   // ======================================================== Meet
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, permissions: ['camera', 'clipboard-read', 'clipboard-write'] });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, permissions: ['camera', 'clipboard-read', 'clipboard-write'] });
   const p = await ctx.newPage();
   const problems = [];
   const glNotes = []; // WebGL warnings: closing and reopening must not pile up graphics contexts (past 16, Chrome drops the oldest, maybe Meet's)
@@ -155,6 +155,40 @@ try {
   check('meet: the bookmark adds a panel', await waitFor(p, (id) => !!document.getElementById(id), PANEL));
   check('meet: the script loaded under the two policies Meet sends (a nonce with strict-dynamic, and Trusted Types)', !!(await debug()), JSON.stringify(await debug())?.slice(0, 160));
   check('meet: before the camera, the panel says it is waiting for it and says what to do', (await panelState()) === 'warn' && /off and on once/.test(await panelText()));
+  // ---- the tool as it is first opened: no camera yet. Presentation mode must fit, and the panel must not scroll or run off its edge
+  const pushedOut = () => sr((r) => { const panel = r.querySelector('.panel'); const edge = panel.getBoundingClientRect().right - 16 + 0.6; const wide = [...r.querySelectorAll('.panel *')].filter((e) => e.offsetParent !== null && !['bar', 'body', 'close'].includes(e.className) && e.getBoundingClientRect().width && e.getBoundingClientRect().right > edge).map((e) => e.className || e.tagName); return { over: panel.scrollWidth - panel.clientWidth, wide: wide.slice(0, 4) }; });
+  const fitsEverywhere = async () => { for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'You']) { await clickText(t); await p.waitForTimeout(120); const o = await pushedOut(); if (o.over > 0 || o.wide.length) return `${t}: ${JSON.stringify(o)}`; } return ''; };
+  const scrolled = () => sr((r) => { const c = r.querySelector('.panel'); return { x: c.scrollWidth - c.clientWidth, y: c.scrollHeight - c.clientHeight, left: c.scrollLeft }; });
+  const panelOpacity = () => sr((r) => Number(getComputedStyle(r.querySelector('.panel')).opacity));
+  await clickText('Presentation');
+  await p.waitForTimeout(400);
+  let off = '';
+  for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'You']) {
+    await clickText(t);
+    await p.waitForTimeout(120);
+    const sc = await scrolled();
+    const po = await pushedOut();
+    if (sc.x > 0 || sc.left !== 0 || sc.y > 0 || po.over > 0 || po.wide.length) off += `${t}: ${JSON.stringify({ sc, po })} `;
+  }
+  check('camera off: in presentation mode, on every tab, the panel does not scroll (neither way) and nothing runs past its edge', off === '', off);
+  await clickText('You');
+  check('camera off: the You tab shows no empty camera box (nothing to show yet): just the shape, size and corner', await sr((r) => { const t = r.querySelector('.panel [aria-label^="Your camera"]'); return !!t && t.offsetParent === null && ['Circle', 'Rounded'].every((x) => [...r.querySelectorAll('button')].some((b) => b.textContent === x && b.offsetParent !== null)); }));
+  // see-through while presenting: it shows what is behind it until you reach for it
+  await p.evaluate(() => document.activeElement?.blur?.());
+  await sr((r) => r.activeElement?.blur());
+  await p.mouse.move(990, 880);
+  await p.waitForTimeout(1200);
+  check('presenting: the panel is see-through while it is not being used, so the video behind it shows', (await panelOpacity()) < 0.5, String(await panelOpacity()));
+  const hh = await sr((r) => { const b = r.querySelector('.head').getBoundingClientRect(); return { x: b.left + 40, y: b.top + b.height / 2 }; });
+  await p.mouse.move(hh.x, hh.y);
+  await p.waitForTimeout(400);
+  check('presenting: and solid again as soon as the pointer is on it', (await panelOpacity()) > 0.95, String(await panelOpacity()));
+  await p.mouse.move(990, 880);
+  await p.waitForTimeout(1200);
+  check('presenting: and see-through again when it leaves', (await panelOpacity()) < 0.5);
+  await clickText('Normal');
+  await p.waitForTimeout(1200);
+  check('presenting: in Normal the panel stays solid', (await panelOpacity()) > 0.95, String(await panelOpacity()));
   await p.evaluate(code);
   check('meet: clicking the bookmark again does not add a second panel', (await p.locator(`#${PANEL}`).count()) === 1);
 
@@ -176,9 +210,17 @@ try {
   const hd = await headAt();
   await p.mouse.click(hd.x, hd.y);
   check('panel: a click on the title bar folds the panel up, and another opens it', (await box()).closed === true && (await (async () => { const h2 = await headAt(); await p.mouse.click(h2.x, h2.y); return (await box()).closed === false; })()));
+  check('panel: a minimise button sits beside the close button, and folds the panel to its title bar as a click on the title bar does; pressed again it opens', await (async () => {
+    const label = () => sr((r) => r.querySelector('.min')?.getAttribute('aria-label'));
+    if (!/^Minimise/.test(await label())) return false;
+    await sr((r) => r.querySelector('.min').click());
+    const closed = (await box()).closed === true && /^Open/.test(await label()) && (await sr((r) => r.querySelector('.head').getAttribute('aria-expanded'))) === 'false';
+    await sr((r) => r.querySelector('.min').click());
+    return closed && (await box()).closed === false && /^Minimise/.test(await label());
+  })());
   await dragBy(3000, 3000);
   const far = await box();
-  check('panel: dragged far past the edge, it stays inside the window', far.x + far.w <= 1000 - 8 + 1 && far.y + far.h <= 760 - 8 + 1);
+  check('panel: dragged far past the edge, it stays inside the window', far.x + far.w <= 1000 - 8 + 1 && far.y + far.h <= 900 - 8 + 1);
   await sr((r) => r.querySelector('.head').focus());
   const k0 = await box();
   await p.keyboard.press('ArrowLeft');
@@ -197,7 +239,7 @@ try {
   check('meet: with nothing shown, the video is just the camera', empty.light < 0.2, `${(empty.light * 100).toFixed(1)}% light`);
 
   // ---- the panel opens on Text, and the tabs run Text, Screen, Picture, Slides
-  check('tabs: the tabs run Text, Screen, Picture, Slides, and the panel opens on Text', (await sr((r) => [...r.querySelectorAll('.tab')].map((t) => t.textContent).join())) === 'Text,Screen,Picture,Slides' && (await sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent)) === 'Text');
+  check('tabs: the tabs run Text, Screen, Picture, Slides (the You tab waits for presentation mode), and the panel opens on Text', (await sr((r) => [...r.querySelectorAll('.tab')].filter((t) => t.offsetParent !== null).map((t) => t.textContent).join())) === 'Text,Screen,Picture,Slides' && (await sr((r) => [...r.querySelectorAll('.tab')].some((t) => t.textContent === 'You' && t.offsetParent === null))) && (await sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent)) === 'Text');
   await clickText('Slides');
 
   // ---- a PowerPoint deck: the sample
@@ -779,6 +821,212 @@ try {
   await clickText('Slides');
   await clickText('Show in my video');
   check('screen: back on Slides, the slide shows again', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG));
+
+
+  // ======================================================== presentation mode: the picture fills the video, you in a bubble
+  const mode = () => sr((r) => [...r.querySelectorAll('.modes .seg')].find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent ?? '');
+  const pres = async () => (await debug()).presenter;
+  const tabsShown = () => sr((r) => [...r.querySelectorAll('.tab')].filter((t) => t.offsetParent !== null).map((t) => t.textContent).join());
+  const byLabel = (label) => sr((r, l) => { const b = [...r.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === l && x.offsetParent !== null); b?.click(); return !!b; }, label);
+  await waitFor(p, (k) => !!window[k]?.().deck.card, DEBUG, 5000);
+  await p.waitForTimeout(700);
+  check('mode: Normal is the mode the tool starts in, with a Normal and a Presentation choice at the top of the panel', (await mode()) === 'Normal' && (await sr((r) => [...r.querySelectorAll('.modes .seg')].map((b) => b.textContent).join())) === 'Normal,Presentation' && (await pres()).on === false && (await dbg()).presenting === false);
+  check('mode: in Normal the video is as before: the slide on a card, no bubble', (await pres()).bubble === null && (await dbg()).card.w < 1200);
+  await clickText('Screen');
+  await clickText('Share a window');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live', DEBUG, 8000);
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible && !!window[k]().deck.card, DEBUG);
+  await p.waitForTimeout(700);
+  const normalCard = (await dbg()).card;
+  await clickText('Presentation');
+  check('mode: Presentation switches it on, and the You tab appears and opens', await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG) && (await mode()) === 'Presentation' && (await tabNow()) === 'You' && (await tabsShown()) === 'Text,Screen,Picture,Slides,You');
+  check('mode: the You tab is picked out as in the video while something is shown', await waitFor(p, (k) => window[k]?.().presenter.layout > 0.99, DEBUG, 5000) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).includes('You'))));
+  await p.waitForTimeout(500);
+  const vp = await pres();
+  const vframe = (await dbg()).frame;
+  const fcard = (await dbg()).card;
+  check('presentation: the shared window is fitted to the whole video (1280 x 800 in 16:9: full height, bars at the sides), never cut', Math.abs(fcard.h - vframe.h) < 2 && Math.abs(fcard.w / fcard.h - 1.6) < 0.03 && Math.abs(fcard.x + fcard.w / 2 - vframe.w / 2) < 2, JSON.stringify({ fcard, vframe }));
+  check('presentation: you are in a circle at the bottom right, a third of the video high, clear of the edge', vp.shape === 'circle' && vp.corner === 'br' && vp.bubble && Math.abs(vp.bubble.w - 0.3 * vframe.h) < 2 && Math.abs(vp.bubble.x + vp.bubble.w - (vframe.w - 0.05 * vframe.h)) < 2 && Math.abs(vp.bubble.y + vp.bubble.h - (vframe.h - 0.05 * vframe.h)) < 2, JSON.stringify(vp.bubble));
+  const sideBars = await region({ x: 2, y: 2, w: 40, h: 700 }, colours);
+  const leftSide = await region({ x: fcard.x + 20, y: 40, w: 300, h: 300 }, colours);
+  const rightSide = await region({ x: fcard.x + fcard.w - 400, y: 40, w: 300, h: 300 }, colours);
+  check('presentation: the window fills the video with no white card, shadow or label round it: dark bars at the sides, red left, blue right', sideBars.red.n < 50 && sideBars.blue.n < 50 && sideBars.light < 0.02 && leftSide.red.n > 40000 && rightSide.blue.n > 40000 && leftSide.light < 0.02, JSON.stringify({ bars: sideBars.light, red: leftSide.red.n, blue: rightSide.blue.n }));
+  const inBubble = await region({ x: vp.bubble.x + vp.bubble.w * 0.3, y: vp.bubble.y + vp.bubble.h * 0.3, w: vp.bubble.w * 0.4, h: vp.bubble.h * 0.4 }, colours);
+  check('presentation: inside the bubble is you (the camera), not the window', inBubble.blue.n < 200 && inBubble.red.n < 200, JSON.stringify({ blue: inBubble.blue.n }));
+  const behind = await region({ x: vp.bubble.x - 60, y: vp.bubble.y - 60, w: 40, h: 40 }, colours);
+  check('presentation: and round the bubble is the window', behind.blue.n > 800, JSON.stringify(behind.blue));
+  const circleCorner = await region({ x: vp.bubble.x + vp.bubble.w * 0.1, y: vp.bubble.y + vp.bubble.h * 0.1, w: 6, h: 6 }, colours);
+  check('presentation: a circle leaves the window showing in the corners of its square', circleCorner.blue.n > 20, JSON.stringify(circleCorner.blue));
+  await shot('presentation-you');
+  check('presentation: the handles on the preview are gone (the picture fills the video: nothing to drag)', await sr((r) => r.querySelector('.handles').hidden));
+  await clickText('Screen');
+  check('presentation: Size, Shape and Place do not apply, so the Screen tab does not offer them; Zoom stays', await sr((r) => { const vis = (t) => [...r.querySelectorAll('.field')].filter((f) => f.offsetParent !== null && f.textContent.startsWith(t)).length; return vis('Size') === 0 && vis('Shape') === 0 && vis('Place') === 0 && vis('Zoom') === 1; }));
+  await clickText('Slides');
+  check('presentation: nor does the Slides tab', await sr((r) => { const vis = (t) => [...r.querySelectorAll('.field')].filter((f) => f.offsetParent !== null && f.textContent.startsWith(t)).length; return vis('Size') === 0 && vis('Shape') === 0 && vis('Place') === 0; }));
+  // the panel's width: five tabs and every row must fit its 296 px, whatever the font (Meet's own is wider than the system's, which once pushed the right edge out)
+  check('panel: in presentation mode (five tabs) every tab fits the panel, nothing pushed out past its edge', (await fitsEverywhere()) === '', await fitsEverywhere());
+  await sr((r) => { const st = document.createElement('style'); st.id = 'stress'; st.textContent = '.tab, .seg, .small, .main, .link, .note, .hint, .field > span, .drop-title, .drop-text { font-size: 17px !important; }'; r.append(st); });
+  check('panel: and with the text a third bigger (a stand-in for Meet\'s wider font) still nothing is pushed out', (await fitsEverywhere()) === '', await fitsEverywhere());
+  await sr((r) => r.querySelector('#stress')?.remove());
+  await clickText('You');
+  check('you: the tab has a live copy of the camera with a box on it, a shape, size and corner, and "Follow my face"', await sr((r) => { const t = r.querySelector('.panel [aria-label^="Your camera"]'); return !!t && t.offsetParent !== null && t.width > 100 && ['Circle', 'Rounded', 'Follow my face'].every((x) => [...r.querySelectorAll('button')].some((b) => b.textContent === x && b.offsetParent !== null)) && ['Top left', 'Top right', 'Bottom left', 'Bottom right'].every((l) => !!r.querySelector(`[aria-label="${l}"]`)); }));
+  const crop0 = (await pres()).crop;
+  check('you: the box starts on a square round the middle of the camera picture, head and shoulders', crop0 && Math.abs(crop0.w - crop0.h) < 1 && Math.abs(crop0.x + crop0.w / 2 - vframe.w / 2) < 2 && crop0.w < vframe.h, JSON.stringify(crop0));
+
+  // the box on the camera copy: drag it to pick another part of you, drag a corner or scroll to zoom
+  await sr((r) => r.querySelector('.panel [aria-label^="Your camera"]').scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(500);
+  const camBox = () => sr((r) => { const b = r.querySelector('.panel [aria-label^="Your camera"]').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+  const cb = await camBox();
+  const kc = cb.w / vframe.w;
+  const boxMid = { x: cb.x + (crop0.x + crop0.w / 2) * kc, y: cb.y + (crop0.y + crop0.h / 2) * kc };
+  await p.mouse.move(boxMid.x, boxMid.y);
+  await p.mouse.down();
+  for (let i = 1; i <= 6; i++) await p.mouse.move(boxMid.x - (i * 30) / 6, boxMid.y);
+  await p.mouse.up();
+  await p.waitForTimeout(300);
+  const crop1 = (await pres()).crop;
+  check('you: dragging the box moves the part of you that shows (30 pixels of the copy to the left = 30 / scale in the camera picture)', Math.abs(crop1.x - (crop0.x - 30 / kc)) < 6 && Math.abs(crop1.y - crop0.y) < 3, JSON.stringify({ crop0, crop1 }));
+  await p.mouse.move(cb.x + cb.w / 2, cb.y + cb.h / 2);
+  await p.mouse.wheel(0, -200);
+  await p.waitForTimeout(300);
+  const crop2 = (await pres()).crop;
+  check('you: scrolling on the copy zooms the box in (a smaller part of you)', crop2.w < crop1.w - 20 && Math.abs(crop2.w - crop2.h) < 1, JSON.stringify({ before: crop1.w, after: crop2.w }));
+  await p.waitForTimeout(500);
+  const bubbleNow = (await pres()).bubble;
+  const zoomedIn = await region({ x: bubbleNow.x + bubbleNow.w * 0.3, y: bubbleNow.y + bubbleNow.h * 0.3, w: bubbleNow.w * 0.4, h: bubbleNow.h * 0.4 }, colours);
+  check('you: the bubble in the video is still you after the move and zoom (the camera, not the window)', zoomedIn.blue.n < 300 && zoomedIn.red.n < 300);
+
+  // shape, size, corner
+  await clickText('Rounded');
+  await p.waitForTimeout(500);
+  const rb = (await pres()).bubble;
+  const roundedCorner = await region({ x: rb.x + rb.w * 0.1, y: rb.y + rb.h * 0.1, w: 6, h: 6 }, colours);
+  check('shape: Rounded makes it a rounded square: the same corner of its square is you now, not the window', (await pres()).shape === 'rounded' && roundedCorner.blue.n < 12, JSON.stringify(roundedCorner.blue));
+  await clickText('Circle');
+  await slider(0, 0.4);
+  await byLabel('Top left');
+  await p.waitForTimeout(1000);
+  const tl = (await pres()).bubble;
+  check('size and corner: the size slider (0.4) makes it 40% of the video high and "Top left" moves it there, the edge kept clear', (await pres()).shape === 'circle' && Math.abs(tl.w - 0.4 * vframe.h) < 2 && Math.abs(tl.x - 0.05 * vframe.h) < 2 && Math.abs(tl.y - 0.05 * vframe.h) < 2, JSON.stringify(tl));
+  const tlPix = await region({ x: tl.x + tl.w * 0.3, y: tl.y + tl.h * 0.3, w: tl.w * 0.4, h: tl.h * 0.4 }, colours);
+  const brPix = await region({ x: vframe.w - 150, y: vframe.h - 150, w: 100, h: 100 }, colours);
+  check('size and corner: in the video you are at the top left now, and the window shows where you were', tlPix.blue.n < 300 && tlPix.red.n < 300 && brPix.blue.n > 6000, JSON.stringify({ tlBlue: tlPix.blue.n, brBlue: brPix.blue.n }));
+  await byLabel('Bottom right');
+  await slider(0, 0.3);
+  await shot('presentation-moved');
+
+  // follow my face: the model loads when asked (230 KB), then the box follows the face; a scripted face stands in for one
+  check('follow: starts off, and says nothing about a model', (await pres()).follow === false && (await debug()).face.state === 'idle');
+  await clickText('Follow my face');
+  check('follow: the face model loads on the page (a CPU model from the site, under the same rules), and the tab says it is looking', await waitFor(p, (k) => window[k]?.().face.state === 'ready', DEBUG, 60000) && (await pres()).follow === true && (await debug()).face.state === 'ready', JSON.stringify((await debug()).face));
+  check('follow: with no face in the test camera it says so, and runs the detector on the camera without a fault', await waitFor(p, (k) => window[k]?.().face.runs > 2, DEBUG, 10000) && /Looking for your face/.test(await panelText()), JSON.stringify((await debug()).face));
+  const cropBefore = (await pres()).crop;
+  await p.evaluate((id) => window.postMessage({ source: `${id}-test`, face: { x: 0.82, y: 0.45, w: 0.12 } }, '*'), ID);
+  await p.waitForTimeout(1800);
+  const cropAfter = (await pres()).crop;
+  check('follow: a face to the right pulls the box that way (kept inside the camera picture)', cropAfter.x > cropBefore.x + 60 && cropAfter.x + cropAfter.w <= vframe.w + 0.5, JSON.stringify({ before: cropBefore.x, after: cropAfter.x }));
+  check('follow: the line under the button is gone once a face is seen', !/Looking for your face/.test(await panelText()) && (await pres()).seen === true);
+  await shot('presentation-follow');
+  const zoomA = (await pres()).zoom;
+  await p.mouse.move(cb.x + cb.w / 2, cb.y + cb.h / 2);
+  await p.waitForTimeout(100);
+  const camBox2 = await camBox();
+  await p.mouse.move(camBox2.x + camBox2.w / 2, camBox2.y + camBox2.h / 2);
+  await p.mouse.wheel(0, 100);
+  await p.waitForTimeout(300);
+  check('follow: zooming the box is still yours while it follows', (await pres()).follow === true && (await pres()).zoom < zoomA);
+  const c3 = (await pres()).crop;
+  const mid3 = { x: camBox2.x + (c3.x + c3.w / 2) * kc, y: camBox2.y + (c3.y + c3.h / 2) * kc };
+  await p.mouse.move(mid3.x, mid3.y);
+  await p.mouse.down();
+  await p.mouse.move(mid3.x - 20, mid3.y);
+  await p.mouse.up();
+  await p.waitForTimeout(300);
+  check('follow: taking the box with the mouse turns following off (the button says so)', (await pres()).follow === false && (await sr((r) => [...r.querySelectorAll('button')].find((b) => b.textContent === 'Follow my face')?.getAttribute('aria-pressed'))) === 'false');
+  check('follow: turning it off lets the face model go', await waitFor(p, (k) => window[k]?.().face.state === 'idle', DEBUG, 5000));
+
+  // the laser pointer: a switch; on, the hands are the laser (no card moves) and a red dot follows the hand in any pose
+  let la;
+  const lasr = async () => (await debug()).laser;
+  const dotColour = { dot: [255, 38, 38] };
+  const dotAtPx = (x, y) => region({ x: x - 16, y: y - 16, w: 32, h: 32 }, dotColour);
+  const laserVisible = () => sr((r) => { const l = r.querySelector('.laser'); return !!l && l.offsetParent !== null; });
+  const laserButton = () => sr((r) => { const b = [...r.querySelectorAll('.laser button')].find((x) => x.textContent === 'Laser pointer'); b?.click(); return !!b; });
+  const laserPressed = () => sr((r) => [...r.querySelectorAll('.laser button')].find((x) => x.textContent === 'Laser pointer')?.getAttribute('aria-pressed'));
+  const laserNote = () => sr((r) => { const n = r.querySelector('.laser .note'); return n && !n.hidden ? n.textContent : ''; });
+  const lockShown = () => sr((r) => { const l = r.querySelector('.lock'); return !!l && !l.hidden && l.offsetParent !== null; });
+  const PX = 0.75; // the fingertip, as the camera sees it: 0.75 across, 0.3 down; in the person's mirror (and poseHand's units) 0.25 across
+  const PY = 0.3;
+  const hold = (pose, seconds, x = PX, y = PY) => play([K(0, pose, (1 - x) * aspect, y), K(seconds, pose, (1 - x) * aspect, y)], [], seconds);
+  check('laser: in presentation mode there is a "Laser pointer" button, off at first, with no flip button and no dot', (await laserVisible()) && (await laserPressed()) === 'false' && (await laserNote()) === '' && !(await sr((r) => [...r.querySelectorAll('button')].some((b) => /flip/i.test(b.textContent)))) && (await lasr()).showing === false && (await lasr()).on === false);
+  check('laser: while it is off the hands do what they did (Lock my gestures is there)', await lockShown());
+  await laserButton();
+  check('laser: pressing it turns it on: the button is pressed, a dot comes up at once, and the note says the gestures are locked', (await laserPressed()) === 'true' && await waitFor(p, (k) => window[k]?.().laser.shown === true, DEBUG, 3000) && /Gestures are locked/.test(await laserNote()));
+  la = await lasr();
+  check('laser: with no hand in view the dot is at the middle of the video, where it can be seen to be on', Math.abs(la.x - 0.5) < 0.03 && Math.abs(la.y - 0.5) < 0.03, JSON.stringify(la));
+  check('laser: the header says "Laser on", and Lock my gestures is gone (the hands are the laser, nothing to lock)', (await status()) === 'Laser on' && !(await lockShown()));
+  await hold('open', 1.2);
+  la = await lasr();
+  check('laser: an open hand, nothing held up: the dot is on the index fingertip (0.75 across, 0.3 down)', la.shown === true && Math.abs(la.x - PX) < 0.03 && Math.abs(la.y - PY) < 0.03, JSON.stringify(la));
+  const dotNow = await dotAtPx(PX * vframe.w, PY * vframe.h);
+  check('laser: and it is really drawn: red over the blue half of the window, at that place in the sent frame', dotNow.dot.n > 25, JSON.stringify(dotNow.dot));
+  await p.mouse.move(990, 880);
+  await shot('presentation-laser');
+  check('laser: and not at the mirror place (0.25)', (await dotAtPx(0.25 * vframe.w, PY * vframe.h)).dot.n < 8);
+  check('laser mirror: in the picture Meet shows you (the sent video flipped), the dot is at 0.25 across: where your fingertip is in that picture', Math.abs((1 - la.x) - 0.25) < 0.03);
+  await hold('fist', 1.0);
+  check('laser: curling the fingers does not drop it or move it', (await lasr()).shown === true && Math.abs((await lasr()).x - PX) < 0.03 && Math.abs((await lasr()).y - PY) < 0.03, JSON.stringify(await lasr()));
+  await play([K(0, 'open', (1 - PX) * aspect, PY), K(1.4, 'open', (1 - 0.3) * aspect, 0.6), K(1.8, 'open', (1 - 0.3) * aspect, 0.6)], [], 1.8);
+  la = await lasr();
+  check('laser: and it follows the hand across the picture (now 0.3 across, 0.6 down)', Math.abs(la.x - 0.3) < 0.03 && Math.abs(la.y - 0.6) < 0.03, JSON.stringify(la));
+  await hold('two', 1.0, 0.3, 0.6);
+  check('laser: two fingers are not the move gesture now: the hands move no card while it is on', (await debug()).hands === 'off' && (await lasr()).shown === true);
+  await play([], [], 1.2);
+  check('laser: the hand goes out of view and the dot waits where it was', (await lasr()).shown === true && Math.abs((await lasr()).x - 0.3) < 0.03);
+  check('laser: and after a few seconds with no hand it goes quietly, nothing left in the video', (await waitFor(p, (k) => window[k]?.().laser.showing === false, DEBUG, 6000)) && (await dotAtPx(0.3 * vframe.w, 0.6 * vframe.h)).dot.n < 6);
+  await hold('open', 1.0);
+  check('laser: and a hand coming back brings it up on the fingertip', (await lasr()).shown === true && Math.abs((await lasr()).x - PX) < 0.03);
+  await laserButton();
+  await p.waitForTimeout(150);
+  check('laser: pressed again it is off: the dot goes, the note goes, Lock my gestures is back', (await laserPressed()) === 'false' && (await laserNote()) === '' && (await waitFor(p, (k) => window[k]?.().laser.showing === false, DEBUG, 3000)) && (await lockShown()));
+  await hold('open', 1.2);
+  check('laser: and a hand shows no dot', (await lasr()).showing === false);
+  await laserButton();
+  await p.waitForTimeout(300);
+  await clickText('Normal');
+  await p.waitForTimeout(200);
+  const goneAfterLeaving = await waitFor(p, (k) => window[k]?.().laser.showing === false, DEBUG, 3000); // it fades out over a fifth of a second
+  check('laser: leaving presentation mode turns it off and takes the button away', (await lasr()).on === false && !(await laserVisible()) && goneAfterLeaving);
+  await clickText('Presentation');
+  await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG);
+  await p.waitForTimeout(600);
+  await clickText('You');
+
+  // nothing shown: the plain camera; shown again: the bubble comes back
+  await clickText('Screen');
+  await clickText('Hide from my video');
+  check('presentation: with nothing shown the video is just the camera again, and no bubble', await waitFor(p, (k) => window[k]?.().presenter.layout === 0, DEBUG, 5000) && (await pres()).bubble === null && (await region({ x: 0, y: 0, w: 2000, h: 2000 }, colours)).blue.n < 300);
+  await clickText('Show in my video');
+  check('presentation: shown again, the window fills the video and you are back in the corner', await waitFor(p, (k) => window[k]?.().presenter.layout > 0.99 && !!window[k]().presenter.bubble, DEBUG, 5000));
+  await p.waitForTimeout(500);
+
+  // back to Normal: the card beside you, as before
+  await clickText('Normal');
+  check('mode: Normal takes the bubble away and puts the window back on a card (as it was), and the You tab goes', await waitFor(p, (k) => window[k]?.().presenter.layout === 0 && !window[k]().deck.presenting, DEBUG, 5000) && (await mode()) === 'Normal' && (await tabsShown()) === 'Text,Screen,Picture,Slides' && (await tabNow()) !== 'You');
+  await p.waitForTimeout(900);
+  const backCard = (await dbg()).card;
+  check('mode: and the card is the size and place it had in Normal', Math.abs(backCard.w - normalCard.w) < 4 && Math.abs(backCard.x - normalCard.x) < 4 && Math.abs(backCard.h - normalCard.h) < 4, JSON.stringify({ normalCard, backCard }));
+  check('mode: the Laser pointer button is for presentation only: gone in Normal, and a hand shows no dot there', !(await laserVisible()) && await (async () => { await hold('open', 1.2); return (await lasr()).showing === false; })());
+  await play([], [], 0.6);
+  check('mode: its Size, Shape and Place are offered again', await (async () => { await clickText('Screen'); return sr((r) => ['Size', 'Shape', 'Place'].every((t) => [...r.querySelectorAll('.field')].some((f) => f.offsetParent !== null && f.textContent.startsWith(t)))); })());
+  check('mode: the handles on the preview are back', await waitFor(p, (id) => document.getElementById(id)?.shadowRoot?.querySelector('.handles')?.hidden === false, PANEL, 3000));
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  await clickText('Slides');
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG);
 
   // ---- cost, and putting it away
   await p.waitForTimeout(1500);

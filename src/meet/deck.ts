@@ -22,7 +22,7 @@ import type { Rect, Slide } from '../sheet/types.ts';
 import { decodePicture, PictureError } from './clip.ts';
 import type { Level } from './clip.ts';
 import { clampCenter, mirroredBox, paintCard, paintSource, roundRect } from './card-draw.ts';
-import { clampShape, fitRect, fitWidth, reshape, zoomOf } from './shape.ts';
+import { clampRect, clampShape, fitRect, reshape, zoomOf, zoomRect } from './shape.ts';
 import { ScreenShare } from './screen.ts';
 import type { ScreenInfo } from './screen.ts';
 
@@ -77,6 +77,8 @@ export interface DeckInfo {
   size: number;
   /** The card's shape (width over height) when it is not the picture's own, else null. */
   shape: number | null;
+  /** Presentation mode: the picture fills the video, so size, shape and place do not apply. */
+  presenting: boolean;
   /** The side it is pinned to, or null once a hand or the mouse has moved it. */
   place: Place | null;
   /** Where the card is in the video frame, in the frame's pixels, and the frame's size; null when it is not drawn. */
@@ -113,7 +115,6 @@ interface Picture {
 
 /** Decks are often large because of photos (and video, which is skipped). */
 const MAX_FILE = 200 * 1024 * 1024;
-const MAX_ZOOM = 8;
 const CACHE = 5;
 /** A snapshot smaller than this (slide pixels) is a slip of the mouse, not a box. */
 const MIN_SNAPSHOT = 12;
@@ -141,6 +142,8 @@ export class Deck {
   private size = 0.8;
   /** The card's shape, width over height; null: the picture's own (a slide is wide, a phone screenshot tall). */
   private shape: number | null = null;
+  /** Presentation mode: the picture fills the video (fitted, never cut) in place of a card beside you. */
+  private presenting = false;
   private shownSize = 0.8;
   /** The hands moved or resized it last: it then follows more tightly, as the hand readings are already smoothed. */
   private handDriven = false;
@@ -648,9 +651,19 @@ export class Deck {
     this.setSize(this.size * factor);
   }
 
-  /** The shape the card takes for a picture of this size. */
+  /** The shape the card takes for a picture of this size. In presentation mode the picture keeps its own shape, whatever Shape says. */
   private shapeFor(w: number, h: number): number {
-    return this.shape ?? w / h;
+    return this.presenting ? w / h : (this.shape ?? w / h);
+  }
+
+  /** Re-fits what is shown to the shape now wanted: the same middle and zoom, a part of the picture of that shape. */
+  private applyShape(): void {
+    const s = this.slides[this.index];
+    if (s && this.mode === 'entire') this.target = reshape(this.target, this.shapeFor(s.width, s.height), s.width, s.height);
+    const p = this.pic;
+    if (p) p.target = reshape(p.target, this.shapeFor(p.width, p.height), p.width, p.height);
+    this.screen.shape = this.presenting ? null : this.shape;
+    if (this.screen.width) this.screen.target = reshape(this.screen.target, this.shapeFor(this.screen.width, this.screen.height), this.screen.width, this.screen.height);
   }
 
   /**
@@ -659,12 +672,15 @@ export class Deck {
    */
   setShape(shape: number | null): void {
     this.shape = shape === null ? null : clampShape(shape);
-    const s = this.slides[this.index];
-    if (s && this.mode === 'entire') this.target = reshape(this.target, this.shapeFor(s.width, s.height), s.width, s.height);
-    const p = this.pic;
-    if (p) p.target = reshape(p.target, this.shapeFor(p.width, p.height), p.width, p.height);
-    this.screen.shape = this.shape;
-    if (this.screen.width) this.screen.target = reshape(this.screen.target, this.shapeFor(this.screen.width, this.screen.height), this.screen.width, this.screen.height);
+    this.applyShape();
+    this.onChange();
+  }
+
+  /** Presentation mode on or off. The shape the person chose for the card is kept for when they come back. */
+  setPresenting(on: boolean): void {
+    if (on === this.presenting) return;
+    this.presenting = on;
+    this.applyShape();
     this.onChange();
   }
 
@@ -703,7 +719,7 @@ export class Deck {
   card(): { ready: boolean; visible: boolean; center: { x: number; y: number }; size: number; box?: Rect } {
     // where it is going, not where the easing has got to: a grab taken from the lagging place would pull it back
     const box = this.lastCard && this.frameSize ? mirroredBox(this.lastCard, this.frameSize.h, this.aspect) : undefined;
-    return { ready: this.hasContent(this.source), visible: this.visible, center: this.center ?? this.cardCenter(), size: this.size, box };
+    return { ready: !this.presenting && this.hasContent(this.source), visible: this.visible, center: this.center ?? this.cardCenter(), size: this.size, box }; // in presentation mode it fills the video: nothing for a hand to move
   }
 
   zoom(): number {
@@ -732,6 +748,7 @@ export class Deck {
       zoom: this.zoom(),
       size: this.size,
       shape: this.shape,
+      presenting: this.presenting,
       place: this.place,
       card: this.lastCard ? { ...this.lastCard } : null,
       frame: this.frameSize ? { ...this.frameSize } : null,
@@ -823,6 +840,19 @@ export class Deck {
       crop = p.crop;
       levels = p.levels;
     }
+    if (this.presenting) {
+      // presentation mode: the picture fills the video, fitted and never cut, on dark where it does not reach
+      const fit = fitRect(crop.w / crop.h, width, height);
+      ctx.save();
+      ctx.globalAlpha = this.alpha;
+      ctx.fillStyle = '#0e0f11';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+      this.lastCard = fit;
+      if (video) paintSource(ctx, video, crop, fit, this.alpha, height, true);
+      else paintCard(ctx, levels, crop, fit, this.alpha, height, true);
+      return true;
+    }
     this.shownSize += (wantSize - this.shownSize) * kc;
     // the card's size: `size` of the frame's height, unless that makes it too wide
     const margin = Math.round(height * 0.04);
@@ -876,33 +906,6 @@ export class Deck {
     ctx.restore();
     return true;
   }
-}
-
-/** A box kept inside a W by H picture, its shape kept. */
-function clampRect(r: Rect, W: number, H: number): Rect {
-  let { w, h } = r;
-  const aspect = w / h;
-  if (w > W) {
-    w = W;
-    h = w / aspect;
-  }
-  if (h > H) {
-    h = H;
-    w = h * aspect;
-  }
-  return { x: Math.max(0, Math.min(W - w, r.x)), y: Math.max(0, Math.min(H - h, r.y)), w, h };
-}
-
-/** Zoomed to `z` (1 is the whole width), keeping the box's shape and the point `around` where it is in the box. */
-function zoomRect(target: Rect, z: number, around: { x: number; y: number } | undefined, W: number, H: number): Rect {
-  z = Math.max(1, Math.min(MAX_ZOOM, z));
-  const aspect = target.w / target.h;
-  const w = fitWidth(aspect, W, H) / z;
-  const h = w / aspect;
-  const at = around ?? { x: target.x + target.w / 2, y: target.y + target.h / 2 };
-  const ux = (at.x - target.x) / target.w;
-  const uy = (at.y - target.y) / target.h;
-  return clampRect({ x: at.x - ux * w, y: at.y - uy * h, w, h }, W, H);
 }
 
 function chartsOf(s: Slide): { label: string; rect: Rect }[] {

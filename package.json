@@ -9,9 +9,10 @@
     "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts",
+    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts && node scripts/check-presenter.mts && node scripts/check-laser.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "test:live": "SITE_URL=https://geekofycoder.github.io/inframe node scripts/browser-check.mjs",
+    "serve": "node scripts/serve-local.mjs",
     "deploy": "node scripts/deploy.mjs",
     "sample": "python3 scripts/build-sample-dashboard.py && python3 scripts/build-sample-deck.py"
   },

@@ -11,6 +11,8 @@ export interface HandIn {
   pinched: boolean;
   /** The two-finger pose (index and middle up) is showing right now. */
   two: boolean;
+  /** The tip of the index finger in the camera's own picture (0 to 1 across and down, NOT mirrored), eased a little. Whatever the hand is doing. */
+  tip: Vec2;
   /** Where the thumb and index fingertips meet. */
   pos: Vec2;
   /** Horizontal speed of the index fingertip, in picture heights per second, from several timestamped readings. */
@@ -21,6 +23,8 @@ export interface HandIn {
 export interface GestureFrame {
   /** Milliseconds. */
   t: number;
+  /** When the tracker last gave a result (milliseconds), so a reader can tell new readings from the same one seen again. */
+  readAt?: number;
   /**
    * How much wider the drawing is stretched than the camera's own picture: the camera's width over its height, divided by the
    * drawing's. Palm lengths are measured on the camera's picture. 1 when the two have the same shape.

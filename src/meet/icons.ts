@@ -5,6 +5,7 @@ const NS = 'http://www.w3.org/2000/svg';
 
 const PATHS = {
   close: 'M4 4l8 8M12 4l-8 8',
+  minimize: 'M4 11.25h8',
   prev: 'M10 3.5L5.5 8l4.5 4.5',
   next: 'M6 3.5L10.5 8 6 12.5',
   chevron: 'M4 6.25L8 10l4-3.75',
@@ -18,6 +19,11 @@ const PATHS = {
   'shape-landscape': 'M2.75 4.75h10.5v6.5H2.75z',
   'shape-portrait': 'M4.75 2.75h6.5v10.5h-6.5z',
   'shape-square': 'M3.75 3.75h8.5v8.5h-8.5z',
+  // the presenter bubble's corner: the video with a small box in one corner
+  'corner-tl': 'M2.75 3.5h10.5v9H2.75zM4.25 5h3.5v3h-3.5z',
+  'corner-tr': 'M2.75 3.5h10.5v9H2.75zM8.25 5h3.5v3h-3.5z',
+  'corner-bl': 'M2.75 3.5h10.5v9H2.75zM4.25 8h3.5v3h-3.5z',
+  'corner-br': 'M2.75 3.5h10.5v9H2.75zM8.25 8h3.5v3h-3.5z',
   // the mark: a frame with a card in its corner
   mark: 'M2.5 4.5a2 2 0 012-2h7a2 2 0 012 2v7a2 2 0 01-2 2h-7a2 2 0 01-2-2zM8 8.25h3.25',
 } as const;

@@ -41,3 +41,33 @@ export function reshape(r: Rect, aspect: number, W: number, H: number): Rect {
   const cy = r.y + r.h / 2;
   return { x: Math.max(0, Math.min(W - w, cx - w / 2)), y: Math.max(0, Math.min(H - h, cy - h / 2)), w, h };
 }
+
+/** The most a box can be zoomed in. */
+export const MAX_ZOOM = 8;
+
+/** A box kept inside a W by H picture, its shape kept. */
+export function clampRect(r: Rect, W: number, H: number): Rect {
+  let { w, h } = r;
+  const aspect = w / h;
+  if (w > W) {
+    w = W;
+    h = w / aspect;
+  }
+  if (h > H) {
+    h = H;
+    w = h * aspect;
+  }
+  return { x: Math.max(0, Math.min(W - w, r.x)), y: Math.max(0, Math.min(H - h, r.y)), w, h };
+}
+
+/** Zoomed to `z` (1 is the biggest box of its shape), keeping the box's shape and the point `around` where it is in the box. */
+export function zoomRect(target: Rect, z: number, around: { x: number; y: number } | undefined, W: number, H: number): Rect {
+  z = Math.max(1, Math.min(MAX_ZOOM, z));
+  const aspect = target.w / target.h;
+  const w = fitWidth(aspect, W, H) / z;
+  const h = w / aspect;
+  const at = around ?? { x: target.x + target.w / 2, y: target.y + target.h / 2 };
+  const ux = (at.x - target.x) / target.w;
+  const uy = (at.y - target.y) / target.h;
+  return clampRect({ x: at.x - ux * w, y: at.y - uy * h, w, h }, W, H);
+}

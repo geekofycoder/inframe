@@ -65,6 +65,36 @@ turns blue while what it holds is in your video (so up to two tabs).
   the box changes the video as you type. Nothing pasted is saved: × or a reload clears it. Pastes outside the panel (Meet's chat) are left
   alone.
 
+### Presentation mode
+
+The switch at the top of the panel, **Normal | Presentation**, changes how what you show sits in the video. **Normal** is everything above: a
+card beside you. In **Presentation**, what you show (slides, a picture or a shared window) fills the video, fitted and never cut,
+on dark where it does not reach, with no card, shadow or label; and you move into a small **circle or rounded square** in a corner,
+as an online tutor does. A fifth tab, **You**, appears and opens.
+
+- The bubble shows only while something is in your video; with nothing shown, the video is just your camera. It slides in and out.
+- **You** tab: a live copy of your camera with a box on it, the part of you that shows. Drag the box, drag a corner of it (the
+  opposite corner stays put) or scroll on the copy to zoom, as with a slide. Then **Shape** (Circle or Rounded), **Size** (a share of
+  the video's height, from 18% to 50%; 30% at first) and **Corner** (as the call sees the video; bottom right at first). The edge of
+  the bubble is kept 5% of the video's height from the video's edge, as Meet can trim a small tile's edges.
+- **Follow my face** (off at first): the box keeps your head in the bubble when you lean or move. The first time it downloads a
+  small face model (BlazeFace, 230 KB) and runs it on the page, on the CPU, about six times a second, and lets it go when you turn it
+  off, leave Presentation or close the tool. It ignores small movements, eases to where you are, and holds the box where it was while it cannot
+  see you (the tab says "Looking for your face…"). The zoom stays yours. Taking the box with the mouse turns following off.
+- **Laser pointer** (a button under Normal | Presentation, off at first): press it and the hands stop moving cards (the other gestures
+  are locked while it is on; Lock my gestures is not needed and goes) and a red dot comes up in the video, at the middle first, then on
+  **your hand**: the tip of your index finger, whatever the hand is doing (pointing, open, a fist), so there is no pose to hold and
+  curling your fingers does not drop it. It keeps up with the hand (the tracker is read as often as the frames come while it is on),
+  waits where it was for a few seconds if your hand leaves the picture, then fades out, and comes back on the fingertip when a hand
+  does. Pressed again, or leaving Presentation, it goes and the hands move cards again. The dot is drawn in the video that is sent, at
+  the fingertip's own place in the camera's picture: Meet shows you a mirror of that, so in Meet's picture of you the dot sits on your
+  fingertip, and everyone else sees it on the same part of the slide. One mapping, no setting. Not measured on real hands (the
+  tracker's own delay, about 50 to 100 ms, is on top of the dot's own small lag, which the offline checks measure).
+- Size, Shape and Place do not apply in Presentation (the picture fills the video), so those rows go; Zoom stays. The card's shape
+  you chose in Normal comes back when you do. The hands no longer move the main card (there is none to move); the text card still
+  works, over the presentation (unless the laser is on). The Slides, Picture and Screen tabs work as before.
+- The camera copy and the bubble are not mirrored, like **What others see** (Meet's own preview of you is the mirror).
+
 ### Keys, mouse and hands
 
 - **Keys**, only while the panel has focus (click on it; its edge lights up blue while the keys are on), so typing in Meet's chat never
@@ -111,8 +141,9 @@ slide is drawn onto each frame before it goes on to Meet. Everyone in the call s
 
 The file is read in the page (`src/sheet/`): unzipped with fflate, its XML read by a small reader of its own (Meet's rules refuse
 the browser's `DOMParser`), and each slide drawn once into a picture (and halved copies of it), so each camera frame only copies the
-part being shown. The hands are found with MediaPipe on the page's own thread (Meet's rules refuse a worker made from a downloaded
-script), a few times a second.
+part being shown. The hands (and, if you ask for it, your face) are found with MediaPipe on the page's own thread (Meet's rules refuse a
+worker made from a downloaded script), a few times a second. In presentation mode the picture is drawn over the whole frame and a
+square part of the camera picture is drawn into the bubble on top of it (about 0.3 ms a frame here).
 
 The video that is sent is not mirrored, but your own preview in Meet is. The hand is read in what you see, so the card follows it
 there; in the sent video the card is on the other side, and its writing reads the right way for everyone else.
@@ -123,16 +154,17 @@ there; in the sent video the card is on the other side, and its writing reads th
 npm install
 npm run dev            # http://localhost:5173/  (and /dev/slides.html draws every slide of a file, for checking rendering)
 npm run build          # the page, then meet.js
-npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint
+npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble
 npm run test:browser   # Chrome with a test camera: the page, and the whole tool on a stand-in for Meet
 npm run test:live      # the same against the published site
 npm run sample         # rebuild the two samples (Python with XlsxWriter, python-pptx and Pillow; the built files are committed)
+npm run serve          # serve the built site from this computer, with a bookmark for it, to try a change on a real Meet call before publishing
 npm run deploy         # build, then publish dist/ to GitHub Pages
 ```
 
 ## What was tested
 
-`npm test`: the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
+`npm test`: the laser pointer (off at first and nothing drawn even with a hand in view; on, with no hand, a dot at the middle that stays a few seconds and then goes; the dot on the hand as it opens, closes and curls its fingers; a still hand giving a still dot; the tracker going quiet for most of a second, or the hand out of view, leaving it where it was; two hands, the one that had it keeping it; off or leaving Presentation taking it away; reduced motion; the dot on your fingertip in the picture Meet shows you and on the other side of the slide for everyone else; how far it trails at 30 and at 10 tracker readings a second; what is drawn, its size and colour); the presenter bubble (where it sits in each corner and size, the box inside the camera picture at any zoom, moving in and out, nothing stretched on the way, following a face: easing, a wobble ignored, a lost face holding the box, the edge, the zoom staying yours); the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
 flickers and a third of a second without the pose, letting go when the fingers drop), both hands pinched resizing it (bigger, smaller, at 10
 readings a second, a small wobble ignored), and that the removed gestures (two-hand open, one-hand resize, swipe) do nothing; the bookmark's text (valid, small enough, Meet loader, a note elsewhere, no
 `eval` or `innerHTML`); reading Excel (formats and colours, theme tints, widths, the sample end to end, charts with and without saved
@@ -147,14 +179,14 @@ position after a reload), the camera stand-in and MediaPipe on the page's thread
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
 modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
-running), the card's shape (Landscape, Portrait, Square, and back), the handles on the preview and the corners of the thumbnail box, the tab order, sharing a window (a stand-in for Chrome's picker, including Share something else with the picker held open: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+running), presentation mode (the panel's five tabs and every row fitting its width, also with the text a third bigger; the panel not scrolling sideways or being pushed out with the camera off or on, the minimise button and the panel going see-through when the pointer is off it; the Laser pointer button: off at first, no Flip button, a dot at the middle, "Laser on" in the header, Lock hidden while it is on, the dot following an open hand, a fist and two fingers (the hands move no card), drawn where the fingertip is in the sent frame, waiting when the hand leaves and then fading, a hand coming back, off giving Lock back, leaving Presentation turning it off, nothing in Normal; the window fitted to the whole video with dark bars and no card, you in a circle at the bottom right, a rounded square, the size slider, the four corners, the box dragged and zoomed on the camera copy, the real face model loading and running on the page, a scripted face pulling the box, following turned off by the mouse and the model let go, nothing shown meaning no bubble, back to Normal with the card as it was), the card's shape (Landscape, Portrait, Square, and back), the handles on the preview and the corners of the thumbnail box, the tab order, sharing a window (a stand-in for Chrome's picker, including Share something else with the picker held open: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
 the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and
 scrolling on the preview, a wrong file refused, an Excel file, a dropped file, the cost per frame, hiding, and no security-policy
 complaints.
 
-**Not tested**: real hands in front of a real webcam (the thresholds are first guesses), a live Google Meet call with these changes,
+**Not tested**: the laser with a real hand on a real Meet call (how closely it keeps up: the tracker's own delay of about 50 to 100 ms is on top of the dot's lag, which the offline checks measure; a finger pointed straight at the camera may read a little off); how the see-through panel feels (its idle see-through level, .34, and its 0.45 s wait are first guesses); the bubble on a real Meet call (whether Meet trims the video's edges, how it looks in a small tile, the cost with a real camera); a face model run on the author's own webcam (it was run on a still portrait photo moved about, and found the face every time, but only that); real hands in front of a real webcam (the thresholds are first guesses), a live Google Meet call with these changes,
 decks made in PowerPoint itself (the samples are made with python-pptx), Meet's background effects, CPU over a long call, touch
 screens, other browsers.
 
@@ -163,9 +195,9 @@ screens, other browsers.
 - `index.html`, `src/page.ts`, `src/instructions-page.ts`, `src/style.css`: the site's page
 - `src/brand.ts`: the name, in one place
 - `src/bookmarklet.ts`: the bookmark (the Meet loader)
-- `src/meet/`: `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` (MediaPipe on the page's thread),
-  `deck.ts` (slides, modes, snapshots, the card), `deck-gestures.ts` (the two-finger move), `panel.ts` and `deck-panel.ts` (the panel
-  and the snapshot picker)
+- `src/meet/`: `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` and `face-model.ts` (MediaPipe's hand and face models on the page's thread, loaded by `vision.ts`), `presenter.ts` (the presentation-mode bubble),
+  `deck.ts` (slides, modes, snapshots, the card), `deck-gestures.ts` (the two-finger move), `panel.ts`, `deck-panel.ts` and `presenter-panel.ts` (the panel,
+  the snapshot picker and the You tab)
 - `src/sheet/`: reading and drawing: `open.ts` (which kind), `zip.ts`, `pptx.ts` (PowerPoint), `read.ts` and `chart.ts` (Excel, and
   charts in both), `drawingml.ts` (fills, lines, text), `xml.ts`, `numfmt.ts`, `color.ts`, `types.ts`, `draw-sheet.ts`,
   `draw-shapes.ts`, `draw-chart.ts`, `fonts.ts`

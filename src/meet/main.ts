@@ -5,7 +5,10 @@
 //
 // The main card shows slides, a pasted picture (clip.ts, paste-panel.ts) or a shared window (screen.ts): one at a time, the one last shown. Pasted or typed
 // text is its own card (text-card.ts), with its own words and place, alone or beside the main card.
-// The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). Everything else (opening a file,
+// In presentation mode (presenter.ts) what the main card shows fills the video and the person moves into a small circle or rounded
+// square in a corner, as an online tutor does; the bubble can follow the face (face-model.ts).
+// The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). In presentation mode one
+// the laser pointer is a red dot in the video that follows the hand, and the hands move no cards while it is on (laser.ts). Everything else (opening a file,
 // showing and hiding, changing slide, zooming, the card's size and place, snapshots of part of a slide) is the mouse and the
 // keyboard, on the panel (panel.ts, deck-panel.ts).
 //
@@ -24,9 +27,14 @@ import { Deck } from './deck.ts';
 import { TextCard } from './text-card.ts';
 import { DeckGestures } from './deck-gestures.ts';
 import type { DeckHands } from './deck-gestures.ts';
+import { FaceModel } from './face-model.ts';
+import type { FacePoint } from './face-model.ts';
 import { HandModel } from './hand-model.ts';
+import { Laser } from './laser.ts';
 import { createPanel } from './panel.ts';
 import type { Panel, PanelInfo } from './panel.ts';
+import { Presenter } from './presenter.ts';
+import { loadVision } from './vision.ts';
 
 (() => {
   const script = document.currentScript as HTMLScriptElement | null;
@@ -64,6 +72,7 @@ import type { Panel, PanelInfo } from './panel.ts';
     compose(p: Pipeline, frame: VideoFrame): VideoFrame;
     refresh(): void;
     feed(found: RawHandLike[]): void;
+    feedFace(found: FacePoint | null): void;
     show(): void;
     close(): void;
     debug(): Record<string, unknown>;
@@ -80,17 +89,33 @@ import type { Panel, PanelInfo } from './panel.ts';
     /** The cards the hands can take hold of, in the order the gestures are told about them. */
     const cards = [deck, text] as const;
     const anyVisible = (): boolean => deck.visible || text.visible;
+    const presenter = new Presenter(() => refresh(), reduce);
+    const laser = new Laser(() => refresh(), reduce);
+    /** "Lock my gestures": the hands do nothing (and are not looked for) until unlocked. */
+    let locked = false;
+    /** The laser is up: presentation mode and the laser on. The hands are then the laser and move no card (and "Lock my gestures" does not matter). */
+    const laserLive = (): boolean => laser.on && presenter.on;
+    /** Something a hand can move is showing (in presentation mode the main card fills the video, so only the text card). */
+    const handsUseful = (): boolean => (deck.visible && !presenter.on) || text.visible;
     const model = new HandModel();
+    const face = new FaceModel();
+    /** MediaPipe's code, downloaded once and shared by the hand model and the face model. */
+    const vision = loadVision(base + 'vendor/');
+    vision.catch(() => {}); // each model reports it when it loads
+    let faceScripted = false;
+    let faceBusy = false;
+    let lastFace = 0;
+    let faceRuns = 0;
+    let faceHits = 0;
+    let lastCamera = 0;
     let lastPreview = 0;
     let detecting = false;
     let lastDetect = 0;
     let handsAt = 0;
     let closed = false;
-    /** "Lock my gestures": the hands do nothing (and are not looked for) until unlocked. */
-    let locked = false;
 
     function applyHands(h: DeckHands): void {
-      if (locked) return;
+      if (locked || laserLive()) return;
       const target = cards[h.card ?? 0] ?? deck;
       if (h.events.includes('resize')) target.beginResize();
       if (h.scale !== undefined) target.resizeFromGrab(h.scale);
@@ -103,7 +128,9 @@ import type { Panel, PanelInfo } from './panel.ts';
 
     function tick(now: number): void {
       rig.tick(now);
-      applyHands(hands.update(rig.frame(now), [deck.card(), text.card()]));
+      const seen = rig.frame(now);
+      applyHands(hands.update(seen, [deck.card(), text.card()]));
+      laser.update(now, seen, laserLive());
     }
 
     function feed(found: RawHandLike[]): void {
@@ -116,8 +143,10 @@ import type { Panel, PanelInfo } from './panel.ts';
 
     /** A small copy of the frame goes to the hand model, a few times a second (more while hands are in view), one at a time. */
     function maybeDetect(p: Pipeline, frame: VideoFrame, now: number): void {
-      if (locked || !anyVisible() || !model.ready || detecting || p !== camera.newest()) return; // the hands only matter while a slide is showing
-      if (now - lastDetect < (now - handsAt < 1500 ? 66 : 200)) return;
+      const laserOn = laserLive();
+      if (!laserOn && (locked || !handsUseful())) return; // the hands only matter while a card is showing (or while they are the laser)
+      if (!model.ready || detecting || p !== camera.newest()) return;
+      if (now - lastDetect < (laserOn ? 30 : now - handsAt < 1500 ? 66 : 200)) return; // the laser reads as often as the frames come: a dot that trails the finger is the fault to avoid
       detecting = true;
       lastDetect = now;
       const copy = frame.clone();
@@ -138,6 +167,53 @@ import type { Panel, PanelInfo } from './panel.ts';
           copy.close();
           detecting = false;
         });
+    }
+
+    /** Where the face is, a few times a second while the bubble follows it (and is up, or being set up on the You tab). */
+    function maybeDetectFace(p: Pipeline, frame: VideoFrame, now: number): void {
+      if (!presenter.on || !presenter.following() || !face.ready || faceBusy || p !== camera.newest()) return;
+      if (!deck.visible && !panel.cameraShown()) return;
+      if (now - lastFace < 160) return;
+      faceBusy = true;
+      lastFace = now;
+      const copy = frame.clone();
+      const scale = Math.min(1, 384 / frame.displayWidth);
+      createImageBitmap(copy, { resizeWidth: Math.round(frame.displayWidth * scale), resizeHeight: Math.round(frame.displayHeight * scale), resizeQuality: 'low' })
+        .then((bitmap) => {
+          try {
+            const found = face.detect(bitmap, performance.now());
+            faceRuns++;
+            if (found) faceHits++;
+            if (!faceScripted) presenter.face(found, performance.now()); // once a test feeds a scripted face, the camera's own results are left out
+          } catch (error) {
+            console.warn(`[${BRAND.name}] Face detection failed on a frame.`, error);
+          } finally {
+            bitmap.close();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          copy.close();
+          faceBusy = false;
+        });
+    }
+
+    /** A small copy of the camera for the You tab (the box is drawn on it), a few times a second while that tab is open. */
+    function cameraThumb(frame: VideoFrame, now: number): void {
+      if (now - lastCamera < 250 || !panel.cameraShown()) return;
+      lastCamera = now;
+      const c = panel.cameraCanvas;
+      const h = Math.max(1, Math.round((320 * frame.displayHeight) / frame.displayWidth));
+      if (c.width !== 320 || c.height !== h) {
+        c.width = 320;
+        c.height = h;
+      }
+      try {
+        c.getContext('2d')?.drawImage(frame, 0, 0, c.width, c.height);
+      } catch {
+        // a frame that is already closed: the next one will do
+      }
+      panel.camera(presenter.info());
     }
 
     /** A small copy of what is sent, for the panel, a few times a second while the panel shows it. */
@@ -165,7 +241,11 @@ import type { Panel, PanelInfo } from './panel.ts';
       const now = performance.now();
       tick(now);
       maybeDetect(p, frame, now);
-      if (!deck.drawing() && !text.drawing()) {
+      presenter.frameSize(width, height);
+      presenter.update(now, deck.visible);
+      cameraThumb(frame, now);
+      maybeDetectFace(p, frame, now);
+      if (!deck.drawing() && !text.drawing() && !presenter.drawing() && !laser.drawing()) {
         preview(frame, now);
         return frame; // nothing to draw: the frame goes through untouched
       }
@@ -176,7 +256,9 @@ import type { Panel, PanelInfo } from './panel.ts';
       const ctx = p.ctx!;
       ctx.drawImage(frame, 0, 0, width, height);
       if (deck.drawing()) deck.draw(ctx, width, height, now);
+      if (presenter.drawing()) presenter.draw(ctx, frame, width, height); // you, in a corner, over what is shown
       if (text.drawing()) text.draw(ctx, width, height, now); // on top of the main card
+      if (laser.drawing()) laser.draw(ctx, width, height); // the red dot, over everything
       const out = new VideoFrame(p.canvas, { timestamp: frame.timestamp, alpha: 'discard' });
       frame.close();
       preview(p.canvas, now, { w: width, h: height });
@@ -251,6 +333,25 @@ import type { Panel, PanelInfo } from './panel.ts';
         dragBy: (dx, dy) => text.dragBy(dx, dy),
         resizeShown: (f) => text.resizeShown(f),
       },
+      presenter: {
+        setOn: (on) => {
+          presenter.setOn(on);
+          deck.setPresenting(on);
+          if (!on) laser.setOn(false); // the laser is a presentation tool: back to Normal, the hands are for cards again
+        },
+        shape: (v) => presenter.setShape(v),
+        size: (v) => presenter.setSize(v),
+        corner: (c) => presenter.setCorner(c),
+        centreOn: (x, y) => presenter.cropCentreOn(x, y),
+        zoomBy: (f, at) => presenter.cropZoomBy(f, at),
+        zoomTo: (z, at) => presenter.cropZoomTo(z, at),
+        follow: (on) => presenter.setFollow(on), // the face model loads and goes by itself (keepFaceModel)
+        laser: (on) => {
+          laser.setOn(on);
+          hands.reset(); // a hold of a card ends: from now on the hands are the laser
+          handMode = 'off';
+        },
+      },
       close: () => close(),
       toggleLock: () => {
         locked = !locked;
@@ -272,19 +373,30 @@ import type { Panel, PanelInfo } from './panel.ts';
         stateName = 'warn';
         status = 'Waiting for your camera';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
-      } else if (anyVisible()) {
+      } else if (laserLive()) {
+        status = model.state === 'ready' ? 'Laser on' : 'Hands loading…';
+        if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the laser cannot follow your hand. The mouse and keys still work.`;
+      } else if (handsUseful()) {
         status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : '';
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready' && !status) status = 'Hands loading…';
       }
-      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info(), presenter: presenter.info(), face: { state: face.state, error: face.error }, laser: laser.info() };
+    }
+    /** The face model is held only while the bubble follows the face (and presentation mode is on). */
+    function keepFaceModel(): void {
+      const want = presenter.on && presenter.following();
+      if (want && face.state === 'idle') void face.load(vision, base + 'models/blaze_face_short_range.tflite').then(refresh);
+      else if (!want && face.state !== 'idle') face.close();
     }
     function refresh(): void {
-      if (!closed) panel.update(info());
+      if (closed) return;
+      keepFaceModel();
+      panel.update(info());
     }
     const timer = window.setInterval(refresh, 700);
     refresh();
-    void model.load(base + 'vendor/', base + 'models/hand_landmarker.task').then(refresh);
+    void model.load(vision, base + 'models/hand_landmarker.task').then(refresh);
 
     function close(): void {
       if (closed) return;
@@ -294,6 +406,7 @@ import type { Panel, PanelInfo } from './panel.ts';
       deck.dispose();
       text.dispose();
       model.close();
+      face.close();
       panel.destroy();
     }
 
@@ -301,6 +414,10 @@ import type { Panel, PanelInfo } from './panel.ts';
       compose,
       refresh,
       feed,
+      feedFace: (found) => {
+        faceScripted = true;
+        presenter.face(found, performance.now());
+      },
       show: () => panel.setOpen(true),
       close,
       debug: () => {
@@ -310,10 +427,13 @@ import type { Panel, PanelInfo } from './panel.ts';
           delegate: model.delegate,
           hands: handMode,
           locked,
+          presenter: presenter.info(),
+          laser: { ...laser.info(), live: laserLive(), shown: laser.isShowing() },
+          face: { state: face.state, error: face.error, runs: faceRuns, hits: faceHits },
           keys: panel.keysActive(),
           deck: {
             state: d.state, error: d.error, file: d.file, kind: d.kind, slides: d.slides.map((s) => s.name), charts: d.slides[d.index]?.charts.map((c) => c.label) ?? [], index: d.index, visible: d.visible, mode: d.mode,
-            crop: d.crop, zoom: d.zoom, size: d.size, shape: d.shape, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, frame: d.frame, skipped: d.skipped.map((k) => k.name),
+            crop: d.crop, zoom: d.zoom, size: d.size, shape: d.shape, presenting: d.presenting, place: d.place, rendered: !!d.picture, thumbWidth: d.picture?.width ?? 0, card: deck.lastCard, frame: d.frame, skipped: d.skipped.map((k) => k.name),
             snapshots: d.snapshots, snapshot: d.snapshot, shown: d.shown,
           },
           text: (() => {
@@ -333,8 +453,10 @@ import type { Panel, PanelInfo } from './panel.ts';
   session = openSession();
 
   window.addEventListener('message', (e: MessageEvent) => {
-    const data = e.data as { source?: string; hands?: RawHandLike[] } | null;
-    if (test && e.source === window && data?.source === `${BRAND.id}-test` && Array.isArray(data.hands)) session?.feed(data.hands);
+    const data = e.data as { source?: string; hands?: RawHandLike[]; face?: FacePoint | null } | null;
+    if (!test || e.source !== window || data?.source !== `${BRAND.id}-test`) return;
+    if (Array.isArray(data.hands)) session?.feed(data.hands);
+    if (data.face !== undefined) session?.feedFace(data.face);
   });
   if (test) {
     w[`${GLOBAL}Debug`] = () => ({ frames, processMs, camera: !!camera.newest(), open: !!session, ...(session ? session.debug() : {}) });

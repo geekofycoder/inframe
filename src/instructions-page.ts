@@ -70,6 +70,18 @@ export function renderInstructions(root: HTMLElement): void {
       </section>
 
       <section class="block">
+        <h2>Presentation mode</h2>
+        <p>At the top of the panel, Normal is what you have been using: a card beside you. Presentation makes what you show (slides, a picture or a shared window) fill your video, with you in a small circle or rounded square in a corner, as online tutors do.</p>
+        <ul>
+          <li>Press Presentation, then Show in my video on the Slides, Picture or Screen tab. The bubble slides in; with nothing shown, your video is just your camera.</li>
+          <li>The You tab (it appears with Presentation) shows your camera with a box on it: the part of you in the bubble. Drag the box, or drag a corner of it or scroll to zoom. Choose Circle or Rounded, a size, and a corner (bottom right at first).</li>
+          <li>Follow my face (off at first) keeps your head in the bubble when you lean or move. It downloads a small face model (230 KB) the first time. Taking the box with the mouse turns it off.</li>
+          <li>Laser pointer (a button under the Normal | Presentation switch, off at first): press it and a red dot comes up in your video, then follows your hand (the tip of your index finger, whatever the hand is doing). While it is on, the hands move no cards. Meet shows you a mirror of your video, so the dot sits on your fingertip in your own picture, and everyone else sees it on the same part of the slide. Press it again to put it away.</li>
+          <li>Size, Shape and Place do not apply, as the picture fills the video. Text still shows on its own card, on top.</li>
+        </ul>
+      </section>
+
+      <section class="block">
         <h2>Mouse, keys and hands</h2>
         <ul>
           <li>Keys work when you have clicked on the panel (its edge lights up blue while the keys are on), so typing in Meet's chat never changes a slide: ← → change slide (or snapshot), ↑ ↓ make the card bigger or smaller (on the Text tab, the text), + − zoom, 0 the whole slide or picture, P show or hide, S take a snapshot, E switch between Entire and Specific. Typing in the Text tab's box only types.</li>
@@ -82,7 +94,7 @@ export function renderInstructions(root: HTMLElement): void {
       <section class="block">
         <h2>Good to know</h2>
         <ul>
-          <li>Built and checked in Chrome. Other Chromium browsers, such as Edge and Brave, should work too. The hand tracking downloads about 25 MB the first time.</li>
+          <li>Built and checked in Chrome. Other Chromium browsers, such as Edge and Brave, should work too. The hand tracking downloads about 25 MB the first time (Follow my face adds 230 KB when you turn it on).</li>
           <li>Slides are drawn in your browser from the file: text, shapes and arrows, pictures, tables and the usual charts. Animations are not played (everything on a slide shows at once). SmartArt, video, special text effects and Excel's conditional formatting are not drawn yet; the panel says when a slide has them.</li>
           <li>A whole slide is small in a video. Zoom in, or use snapshots, for anything with small text. Turn off Meet's background blur or background image while presenting: they may blur the slide.</li>
           <li>It was checked against a stand-in page that sends Meet's security rules. The source code and its licences are at <a href="${BRAND.repo}">${BRAND.repo.replace('https://', '')}</a>.</li>

@@ -24,11 +24,14 @@ interface Side1 {
   pinched: boolean;
   held: boolean;
   two: boolean;
+  /** The index fingertip in the camera's picture (not mirrored), eased. */
+  tip: Vec2;
   pos: Vec2;
   vx: number;
   palm: number;
   tips: { t: number; x: number }[];
   filter: OneEuro2D;
+  tipFilter: OneEuro2D;
   detector: PinchDetector;
   grip: Grip;
 }
@@ -39,11 +42,14 @@ function fresh(): Side1 {
     pinched: false,
     held: false,
     two: false,
+    tip: { x: 0.5, y: 0.5 },
     pos: { x: 0, y: 0 },
     vx: 0,
     palm: 0,
     tips: [],
     filter: new OneEuro2D(),
+    // for the laser: little smoothing once the hand moves (a laser that trails the finger is the thing to avoid), a steady dot when it is still
+    tipFilter: new OneEuro2D(1.5, 14, 1),
     detector: new PinchDetector(),
     grip: new Grip(),
   };
@@ -108,6 +114,7 @@ export class HandRig {
       s.palm = palmLength(lm, this.cameraAspect);
       s.pinched = s.detector.update(ratio);
       s.two = isTwoFingers(reach(lm, this.cameraAspect), ratio);
+      s.tip = s.tipFilter.filter({ x: lm[24], y: lm[25] }, tMs / 1000);
       s.tracked = true;
       // Raw fingertip readings, not the filtered ones: the filter lags, and that shrinks the speed of a swipe.
       s.tips.push({ t: tMs, x: (1 - lm[24]) * this.viewAspect });
@@ -145,10 +152,10 @@ export class HandRig {
 
   private hand(side: Side): HandIn {
     const s = this.state[side];
-    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, pos: s.pos, vx: s.vx, palm: s.palm };
+    return { tracked: s.tracked, held: s.held, pinched: s.tracked && s.pinched, two: s.two, tip: s.tip, pos: s.pos, vx: s.vx, palm: s.palm };
   }
 
   frame(tMs: number): GestureFrame {
-    return { t: tMs, xScale: this.cameraAspect / this.viewAspect, a: this.hand('L'), b: this.hand('R') };
+    return { t: tMs, readAt: this.lastResultT, xScale: this.cameraAspect / this.viewAspect, a: this.hand('L'), b: this.hand('R') };
   }
 }

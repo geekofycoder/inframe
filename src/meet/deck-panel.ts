@@ -155,6 +155,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   const notes = el('p', 'note');
 
   const adjust = el('div', 'adjust');
+  for (const row of [sizeRow, shape.row, placeRow]) row.classList.add('normal-only');
   adjust.append(zoomRow, sizeRow, shape.row, placeRow);
   ready.append(modes, nav, entireView, specificView, main, adjust, fileRow, notes);
   ready.hidden = true; // until a file is open (and so the panel is short from the start)

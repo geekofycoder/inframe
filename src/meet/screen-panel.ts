@@ -67,6 +67,7 @@ export function createScreenSection(actions: ScreenActions): TabSection {
   const live = el('div', 'ready');
   live.hidden = true;
   const adjust = el('div', 'adjust');
+  adjust.classList.add('normal-only');
   adjust.append(sizeRow, shape.row, place.row);
   const look = el('div', 'view');
   look.append(zt.box, zoomRow);
