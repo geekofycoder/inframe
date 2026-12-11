@@ -16,6 +16,8 @@ export const BUBBLE_MAX = 0.5;
 export const BUBBLE_DEFAULT = 0.3;
 /** Between the bubble and the video's edge, as a share of its height. Meet can trim a tile's edges, so not too close. */
 const EDGE = 0.05;
+/** A bubble dragged to a place of your own may go this close to the video's edge (a share of its height): all the way, but not so that its white edge is cut off. */
+const FREE_EDGE = 0.01;
 /** Face following: the crop's middle is put a little below the face (so shoulders show), eased over this long, and ignores moves smaller than the dead zone. */
 const FACE_LIFT = 0.06;
 const FOLLOW_MS = 250;
@@ -30,7 +32,8 @@ export interface PresenterInfo {
   on: boolean;
   shape: BubbleShape;
   size: number;
-  corner: Corner;
+  /** The corner it is pinned to, or null once it has been dragged to a place of its own. */
+  corner: Corner | null;
   /** The part of the camera picture that shows, in camera pixels (a square), or null before the first frame. */
   crop: Rect | null;
   /** The camera picture's size. */
@@ -51,7 +54,11 @@ export class Presenter {
   on = false;
   shape: BubbleShape = 'circle';
   size = BUBBLE_DEFAULT;
-  corner: Corner = 'br';
+  corner: Corner | null = 'br';
+  /** Where a dragged bubble is: 0 to 1 along the way its top left can go across and down the video (0 = at the edge, 1 = against the far edge). Used while `corner` is null. */
+  private free = { x: 1, y: 1 };
+  /** The sent frame's size as last drawn (a drag is measured against it). */
+  private lastFrame: { w: number; h: number } | null = null;
   /** The middle of the part of you that shows, as shares of the camera picture's width and height. */
   private cx = 0.5;
   private cy = 0.45;
@@ -91,9 +98,33 @@ export class Presenter {
     this.onChange();
   }
 
+  /** Pins the bubble to a corner of the video (clears a place it was dragged to). */
   setCorner(corner: Corner): void {
     this.corner = corner;
     this.onChange();
+  }
+
+  /**
+   * Moves the bubble by this much of the video's width and height (a drag on the preview). It goes anywhere in the video, stops at
+   * the edges, and is then no longer pinned to a corner. Where it is drawn: `home`.
+   */
+  moveBy(dx: number, dy: number): void {
+    const f = this.lastFrame ?? DEFAULT_FRAME;
+    const at = this.home(f.w, f.h);
+    const span = this.span(f.w, f.h);
+    this.free = {
+      x: span.w > 0 ? Math.max(0, Math.min(1, (at.x + dx * f.w - span.x) / span.w)) : 0,
+      y: span.h > 0 ? Math.max(0, Math.min(1, (at.y + dy * f.h - span.y) / span.h)) : 0,
+    };
+    this.corner = null;
+    this.onChange();
+  }
+
+  /** The area the bubble's top left can be in when it is not pinned: the video less the bubble and a thin edge. */
+  private span(width: number, height: number): Rect {
+    const d = Math.round(this.size * height);
+    const m = Math.round(height * FREE_EDGE);
+    return { x: m, y: m, w: Math.max(0, width - 2 * m - d), h: Math.max(0, height - 2 * m - d) };
   }
 
   /** Whether the bubble follows your face. */
@@ -206,7 +237,12 @@ export class Presenter {
 
   /** The bubble's own place at rest, in the sent frame's pixels. */
   home(width: number, height: number): Rect {
+    this.lastFrame = { w: width, h: height };
     const d = Math.round(this.size * height);
+    if (!this.corner) {
+      const a = this.span(width, height);
+      return { x: Math.round(a.x + this.free.x * a.w), y: Math.round(a.y + this.free.y * a.h), w: d, h: d };
+    }
     const edge = Math.round(height * EDGE);
     return { x: this.corner.endsWith('r') ? width - edge - d : edge, y: this.corner.startsWith('b') ? height - edge - d : edge, w: d, h: d };
   }

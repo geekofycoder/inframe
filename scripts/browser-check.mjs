@@ -160,6 +160,21 @@ try {
   const fitsEverywhere = async () => { for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'You']) { await clickText(t); await p.waitForTimeout(120); const o = await pushedOut(); if (o.over > 0 || o.wide.length) return `${t}: ${JSON.stringify(o)}`; } return ''; };
   const scrolled = () => sr((r) => { const c = r.querySelector('.panel'); return { x: c.scrollWidth - c.clientWidth, y: c.scrollHeight - c.clientHeight, left: c.scrollLeft }; });
   const panelOpacity = () => sr((r) => Number(getComputedStyle(r.querySelector('.panel')).opacity));
+  // ---- folds: the controls are in folds that start shut, so the panel is short and "What others see" is the picture to go by
+  const foldHeads = () => sr((r) => [...r.querySelectorAll('.fold-head')].map((h) => ({ text: h.textContent.trim(), open: h.getAttribute('aria-expanded'), shown: h.offsetParent !== null, bodyShown: h.nextElementSibling.offsetParent !== null })));
+  const clickFold = (title) => sr((r, t) => { const h = [...r.querySelectorAll('.fold-head')].find((x) => x.textContent.trim() === t && x.offsetParent !== null); h?.click(); return !!h; }, title);
+  const openFolds = () => sr((r) => { for (const h of r.querySelectorAll('.fold-head')) if (h.getAttribute('aria-expanded') === 'false') h.click(); });
+  const textFolds = (await foldHeads()).filter((f) => f.shown);
+  check('folds: on the Text tab "Font and size" and "Place" are there and shut at first (the panel is short)', ['Font and size', 'Place'].every((t) => textFolds.some((f) => f.text === t && f.open === 'false' && !f.bodyShown)), JSON.stringify(textFolds));
+  await clickFold('Font and size');
+  const fontOpen = (await foldHeads()).find((f) => f.text === 'Font and size' && f.shown);
+  check('folds: pressing a title opens it (the font list and the size are in it now), and the chevron says so', fontOpen.open === 'true' && fontOpen.bodyShown && (await sr((r) => !!r.querySelector('.select')?.offsetParent)), JSON.stringify(fontOpen));
+  check('folds: it is remembered in this browser', (await p.evaluate((k) => localStorage.getItem(k), `${BRAND.id}:fold:font`)) === '1');
+  await clickFold('Font and size');
+  check('folds: and pressing it again shuts it', (await foldHeads()).find((f) => f.text === 'Font and size' && f.shown).open === 'false' && (await p.evaluate((k) => localStorage.getItem(k), `${BRAND.id}:fold:font`)) === '0');
+  const previewHead = (await foldHeads()).find((f) => f.text === 'What others see');
+  check('folds: "What others see" is a fold that is open at first (it shows once something is in the video)', previewHead?.open === 'true', JSON.stringify(previewHead));
+  await openFolds(); // the rest of the suite works the controls inside them
   await clickText('Presentation');
   await p.waitForTimeout(400);
   let off = '';
@@ -204,9 +219,10 @@ try {
     await p.waitForTimeout(100);
   };
   const first = await box();
-  await dragBy(300, 200);
+  const downBy = Math.max(20, Math.min(200, Math.floor(900 - 8 - (first.y + first.h)))); // as far as the window has room for (the panel is tall with every fold open)
+  await dragBy(300, downBy);
   const dragged = await box();
-  check('panel: dragging the title bar moves the panel by the distance dragged, and does not fold it', Math.abs(dragged.x - first.x - 300) <= 1 && Math.abs(dragged.y - first.y - 200) <= 1 && !dragged.closed);
+  check('panel: dragging the title bar moves the panel by the distance dragged, and does not fold it', Math.abs(dragged.x - first.x - 300) <= 1 && Math.abs(dragged.y - first.y - downBy) <= 1 && !dragged.closed, JSON.stringify({ first, dragged, downBy }));
   const hd = await headAt();
   await p.mouse.click(hd.x, hd.y);
   check('panel: a click on the title bar folds the panel up, and another opens it', (await box()).closed === true && (await (async () => { const h2 = await headAt(); await p.mouse.click(h2.x, h2.y); return (await box()).closed === false; })()));
@@ -258,6 +274,32 @@ try {
   check("present: the card is in the sent video, mostly white like the slide, in the slide's shape (16:9)", onCard.light > 0.6 && Math.abs(card.w / card.h - 1280 / 720) < 0.02, `${(onCard.light * 100).toFixed(0)}% light, ${(card.w / card.h).toFixed(3)}`);
   check('present: "Right" (the default, as you see yourself) puts it on the left of the sent video', card.x < 0.1 * onCard.w);
   await shot('present-slide-1');
+
+  // ---- the folds, with a slide in the video: the Show button, "What others see", then the folds, then the file
+  const order = await sr((r) => {
+    const main = [...r.querySelectorAll('button.main')].find((b) => b.offsetParent !== null);
+    const heads = Object.fromEntries([...r.querySelectorAll('.fold-head')].filter((h) => h.offsetParent !== null).map((h) => [h.textContent.trim(), h]));
+    const file = [...r.querySelectorAll('.file-row')].find((f) => f.offsetParent !== null);
+    const before = (a, b) => !!(a && b && a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return { names: Object.keys(heads), ok: before(main, heads['What others see']) && before(heads['What others see'], heads['Zoom and move']) && before(heads['Zoom and move'], heads['Size, shape and place']) && before(heads['Size, shape and place'], file) };
+  });
+  check('folds: on Slides the order is the Show button, "What others see", "Zoom and move", "Size, shape and place", then the file', order.ok, JSON.stringify(order));
+  const pvTop = () => sr((r) => r.querySelector('.preview').getBoundingClientRect().top);
+  const top0 = await pvTop();
+  await clickFold('Zoom and move');
+  await clickFold('Size, shape and place');
+  const shut = (await foldHeads()).filter((f) => f.shown && f.text !== 'What others see');
+  check('folds: shutting those two hides their controls (the slide\'s small picture, the sliders) and leaves "What others see" exactly where it was', shut.length >= 2 && shut.every((f) => f.open === 'false' && !f.bodyShown) && Math.abs((await pvTop()) - top0) < 1 && !(await sr((r) => [...r.querySelectorAll('input[type="range"]')].some((x) => x.offsetParent !== null))), JSON.stringify(shut));
+  await p.waitForTimeout(300); // the chevrons turn over 160 ms
+  await shot('folds-shut');
+  await clickFold('Size, shape and place');
+  await clickFold('Zoom and move');
+  const zoomHeads = (await foldHeads()).filter((f) => f.text === 'Zoom and move');
+  check('folds: Zoom and move is one setting for every tab (open on Slides, Picture, Screen and You together)', zoomHeads.length >= 3 && zoomHeads.every((f) => f.open === 'true'), JSON.stringify(zoomHeads));
+  await clickFold('What others see');
+  check('folds: "What others see" can be folded away too (the picture goes), and the video still has the slide', (await sr((r) => r.querySelector('.preview').offsetParent === null)) && (await dbg()).visible === true);
+  await clickFold('What others see');
+  check('folds: and it comes back', await sr((r) => r.querySelector('.preview').offsetParent !== null));
 
   // ---- keys: only while the panel has focus
   await p.mouse.click(5, 700); // on the page, outside the panel
@@ -916,6 +958,83 @@ try {
   await byLabel('Bottom right');
   await slider(0, 0.3);
   await shot('presentation-moved');
+
+  // the bubble dragged anywhere on "What others see": grab it, put it down in the middle of the video, and the corners stay as snaps
+  {
+    await p.waitForTimeout(600);
+    const pv = await sr((r) => { const c = r.querySelector('.preview'); c.scrollIntoView({ block: 'center' }); const b = c.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
+    const onPreview = (vx, vy) => ({ x: pv.x + (vx / vframe.w) * pv.w, y: pv.y + (vy / vframe.h) * pv.h });
+    const b0 = (await pres()).bubble;
+    const c0 = { x: b0.x + b0.w / 2, y: b0.y + b0.h / 2 };
+    const pressed = () => sr((r) => [...r.querySelectorAll('[aria-label="Corner of the video"] button')].map((b) => b.getAttribute('aria-pressed')));
+    check('place: the You tab says the bubble can be dragged anywhere, and the preview says so', /put it anywhere in the video/.test(await panelText()) && /Drag your bubble/.test((await sr((r) => r.querySelector('.preview').title)) ?? ''), await sr((r) => r.querySelector('.preview').title));
+    // a press on the empty part of the preview (the window, not the bubble) moves nothing
+    const away = onPreview(vframe.w * 0.3, vframe.h * 0.3);
+    await p.mouse.move(away.x, away.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 4; i++) await p.mouse.move(away.x + i * 8, away.y + i * 6);
+    await p.mouse.up();
+    await p.waitForTimeout(300);
+    const bAway = (await pres()).bubble;
+    check('place: pressing and dragging on the window (not on the bubble) moves nothing', (await pres()).corner === 'br' && Math.abs(bAway.x - b0.x) < 2 && Math.abs(bAway.y - b0.y) < 2, JSON.stringify([b0, bAway]));
+    // the corner of a circle's square is not the bubble
+    const sq = onPreview(b0.x + b0.w * 0.04, b0.y + b0.h * 0.04);
+    await p.mouse.move(sq.x, sq.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 4; i++) await p.mouse.move(sq.x - i * 8, sq.y - i * 6);
+    await p.mouse.up();
+    await p.waitForTimeout(300);
+    check('place: nor does the corner of the circle\'s square (only the circle is the bubble)', (await pres()).corner === 'br' && Math.abs((await pres()).bubble.x - b0.x) < 2, JSON.stringify((await pres()).bubble));
+    // grab it by its middle and put it down in the middle of the video, a little above the centre
+    const from = onPreview(c0.x, c0.y);
+    const to = onPreview(vframe.w * 0.5, vframe.h * 0.38);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 8; i++) await p.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+    await p.mouse.up();
+    await p.waitForTimeout(700);
+    const b1 = (await pres()).bubble;
+    const c1 = { x: b1.x + b1.w / 2, y: b1.y + b1.h / 2 };
+    check('place: dragging the bubble on "What others see" puts it where the mouse let go, in the middle of the video', Math.abs(c1.x - vframe.w * 0.5) < 14 && Math.abs(c1.y - vframe.h * 0.38) < 14 && Math.abs(b1.w - b0.w) < 2, JSON.stringify({ b0, b1 }));
+    check('place: it is no longer in a corner, so no corner button is lit', (await pres()).corner === null && (await pressed()).every((v) => v === 'false'), JSON.stringify(await pressed()));
+    const nowPix = await region({ x: b1.x + b1.w * 0.3, y: b1.y + b1.h * 0.3, w: b1.w * 0.4, h: b1.h * 0.4 }, colours);
+    const oldPix = await region({ x: vframe.w - 150, y: vframe.h - 150, w: 100, h: 100 }, colours);
+    check('place: in the video you are there now, and the window shows where you were in the corner', nowPix.blue.n < 300 && nowPix.red.n < 300 && oldPix.blue.n > 6000, JSON.stringify({ now: [nowPix.blue.n, nowPix.red.n], old: oldPix.blue.n }));
+    // let go far outside the preview: it stops at the video's edge, all of it inside (the pointer is captured, so the drag goes on)
+    const g = onPreview(c1.x, c1.y);
+    await p.mouse.move(g.x, g.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 6; i++) await p.mouse.move(g.x - i * 40, g.y - i * 20);
+    await p.mouse.up();
+    await p.waitForTimeout(700);
+    const b2 = (await pres()).bubble;
+    check('place: dragged beyond the video it stops at the top left, all of it still inside and not cut off', b2.x >= 0 && b2.y >= 0 && b2.x < 0.02 * vframe.h && b2.y < 0.02 * vframe.h && Math.abs(b2.w - b0.w) < 2, JSON.stringify(b2));
+    // a bigger bubble where it was put stays inside the video
+    await slider(0, 0.5);
+    await p.waitForTimeout(500);
+    const b3 = (await pres()).bubble;
+    check('place: a bigger size keeps a bubble that was put at the edge inside the video', b3.x >= 0 && b3.y >= 0 && b3.x + b3.w <= vframe.w && b3.y + b3.h <= vframe.h && (await pres()).corner === null, JSON.stringify(b3));
+    await slider(0, 0.3);
+    await shot('presentation-bubble-moved');
+    // a corner button is a snap: the bubble goes there and the button lights
+    await byLabel('Top right');
+    await p.waitForTimeout(700);
+    const b4 = (await pres()).bubble;
+    check('place: "Top right" snaps it to that corner with the usual gap, and lights the button', (await pres()).corner === 'tr' && Math.abs(b4.x + b4.w - (vframe.w - 0.05 * vframe.h)) < 2 && Math.abs(b4.y - 0.05 * vframe.h) < 2 && (await pressed())[1] === 'true', JSON.stringify({ b4, pressed: await pressed() }));
+    // and it can be picked up again from there
+    const f2 = onPreview(b4.x + b4.w / 2, b4.y + b4.h / 2);
+    await p.mouse.move(f2.x, f2.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 5; i++) await p.mouse.move(f2.x - i * 12, f2.y + i * 6);
+    await p.mouse.up();
+    await p.waitForTimeout(600);
+    const b5 = (await pres()).bubble;
+    const wantDx = (-60 / pv.w) * vframe.w;
+    const wantDy = (30 / pv.h) * vframe.h;
+    check('place: taken from a corner it moves from where it was by what the mouse moved', (await pres()).corner === null && Math.abs(b5.x - (b4.x + wantDx)) < 6 && Math.abs(b5.y - (b4.y + wantDy)) < 6, JSON.stringify({ b4, b5 }));
+    await byLabel('Bottom right');
+    await p.waitForTimeout(700);
+  }
 
   // follow my face: the model loads when asked (230 KB), then the box follows the face; a scripted face stands in for one
   check('follow: starts off, and says nothing about a model', (await pres()).follow === false && (await debug()).face.state === 'idle');

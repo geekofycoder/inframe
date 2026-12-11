@@ -342,6 +342,7 @@ import { loadVision } from './vision.ts';
         shape: (v) => presenter.setShape(v),
         size: (v) => presenter.setSize(v),
         corner: (c) => presenter.setCorner(c),
+        moveBy: (dx, dy) => presenter.moveBy(dx, dy),
         centreOn: (x, y) => presenter.cropCentreOn(x, y),
         zoomBy: (f, at) => presenter.cropZoomBy(f, at),
         zoomTo: (z, at) => presenter.cropZoomTo(z, at),

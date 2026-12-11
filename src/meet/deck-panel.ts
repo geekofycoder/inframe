@@ -6,7 +6,7 @@
 import type { DeckInfo, Mode, Place } from './deck.ts';
 import type { Rect } from '../sheet/types.ts';
 import { icon } from './icons.ts';
-import { createZoomThumb, shapeRow } from './paste-panel.ts';
+import { createFold, createZoomThumb, shapeRow } from './paste-panel.ts';
 
 export interface DeckActions {
   openFile(file: File): void;
@@ -39,6 +39,8 @@ export interface DeckActions {
 
 export interface DeckSection {
   section: HTMLElement;
+  /** The zoom, size and shape and the file, in folds under "What others see". */
+  folds: HTMLElement;
   update(info: DeckInfo): void;
   /** A key pressed while the panel has focus; true when it was used. */
   onKey(e: KeyboardEvent): boolean;
@@ -117,8 +119,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   zoom.addEventListener('input', () => actions.zoomTo(Number(zoom.value)));
   const zoomRow = el('label', 'field');
   zoomRow.append(el('span', undefined, 'Zoom'), zoom);
-  const entireView = el('div', 'view');
-  entireView.append(thumbBox); // no chart buttons (removed at the user's request, 9 Dec 2026); Zoom sits with Size and Place
+  // no chart buttons (removed at the user's request, 9 Dec 2026)
 
   // Specific: the snapshots, as a strip
   const strip = el('div', 'strip');
@@ -154,10 +155,15 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
   fileRow.append(fileName, button('Change file', 'link', () => input.click()));
   const notes = el('p', 'note');
 
-  const adjust = el('div', 'adjust');
+  // The mode, the slide to show and the Show button stay in view. "What others see" comes next (panel.ts), then the folds: the zoom
+  // (Entire only) and the size, shape and place (hidden in presentation mode, where the picture fills the video), then the file.
+  const folds = el('div', 'folds empty');
+  const zoomFold = createFold('zoom', 'Zoom and move', [thumbBox, zoomRow]);
+  const cardFold = createFold('card', 'Size, shape and place', [sizeRow, shape.row, placeRow]);
+  cardFold.fold.classList.add('normal-only');
   for (const row of [sizeRow, shape.row, placeRow]) row.classList.add('normal-only');
-  adjust.append(zoomRow, sizeRow, shape.row, placeRow);
-  ready.append(modes, nav, entireView, specificView, main, adjust, fileRow, notes);
+  folds.append(zoomFold.fold, cardFold.fold, fileRow, notes);
+  ready.append(modes, nav, specificView, main);
   ready.hidden = true; // until a file is open (and so the panel is short from the start)
   section.append(input, message, drop, ready);
 
@@ -373,6 +379,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
 
   return {
     section,
+    folds,
     pickerOpen: () => !overlay.hidden,
     destroy() {
       overlay.hidden = true;
@@ -412,6 +419,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       const open = info.state === 'ready';
       drop.hidden = open || info.state === 'reading';
       ready.hidden = !open;
+      folds.classList.toggle('empty', !open);
       message.hidden = !info.error && info.state !== 'reading';
       message.textContent = info.state === 'reading' ? `Reading ${info.file}…` : info.error;
       message.classList.toggle('busy', info.state === 'reading');
@@ -423,8 +431,7 @@ export function createDeckSection(actions: DeckActions, overlayRoot: ShadowRoot)
       const specific = info.mode === 'specific';
       modeEntire.setAttribute('aria-pressed', String(!specific));
       modeSpecific.setAttribute('aria-pressed', String(specific));
-      entireView.hidden = specific;
-      zoomRow.hidden = specific;
+      zoomFold.fold.hidden = specific; // a snapshot is its own crop: no box to move, no zoom
       shape.row.hidden = specific; // a snapshot is its own shape
       specificView.hidden = !specific;
       empty.hidden = info.snapshots.length > 0;

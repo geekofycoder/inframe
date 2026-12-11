@@ -6,7 +6,7 @@
 
 import { icon } from './icons.ts';
 import type { IconName } from './icons.ts';
-import { button, createZoomThumb, el, focusedIn } from './paste-panel.ts';
+import { button, createFold, createZoomThumb, el, focusedIn } from './paste-panel.ts';
 import type { LaserInfo } from './laser.ts';
 import { BUBBLE_MAX, BUBBLE_MIN } from './presenter.ts';
 import type { BubbleShape, Corner, PresenterInfo } from './presenter.ts';
@@ -18,6 +18,8 @@ export interface PresenterActions {
   shape(s: BubbleShape): void;
   size(s: number): void;
   corner(c: Corner): void;
+  /** Moves the bubble by this share of the video's width and height (dragged on the preview): anywhere in the video. */
+  moveBy(dx: number, dy: number): void;
   centreOn(x: number, y: number): void;
   zoomBy(factor: number, at: { x: number; y: number }): void;
   zoomTo(z: number, at: { x: number; y: number }): void;
@@ -96,6 +98,8 @@ const CORNERS: readonly (readonly [string, Corner, IconName])[] = [
 
 export interface PresenterSection {
   section: HTMLElement;
+  /** The folds under "What others see": which part of you shows, and the bubble's shape, size and corner. */
+  folds: HTMLElement;
   /** The live copy of the camera that the box is drawn on; main.ts draws a frame on it a few times a second while it is shown. */
   cameraCanvas: HTMLCanvasElement;
   /** Draws the box on the camera copy. */
@@ -158,20 +162,25 @@ export function createPresenterSection(actions: PresenterActions): PresenterSect
   followNote.setAttribute('role', 'status');
   followNote.setAttribute('aria-live', 'polite');
   followNote.hidden = true;
-  const adjust = el('div', 'adjust');
-  adjust.append(shapeRow, sizeRow, cornerRow);
   const note = el('p', 'note', 'The bubble shows when a slide, picture or window is in your video.');
-  section.append(zt.box, adjust, follow, followNote, note);
+  // Follow my face and the note stay in view; "What others see" comes next (panel.ts, where the bubble is dragged), then the folds
+  const folds = el('div', 'folds');
+  const cameraFold = createFold('zoom', 'Zoom and move', [zt.box]);
+  const bubbleFold = createFold('bubble', 'Shape, size and corner', [shapeRow, sizeRow, cornerRow]);
+  folds.append(cameraFold.fold, bubbleFold.fold);
+  section.append(follow, followNote, note);
 
   return {
     section,
+    folds,
     cameraCanvas,
     drawCamera(info) {
       zt.draw({ width: info.frame?.w ?? 0, height: info.frame?.h ?? 0, crop: info.crop, source: info.frame ? cameraCanvas : null, live: true, waiting: 'Waiting for your camera' });
     },
     update(info, face) {
-      note.hidden = info.layout > 0.01; // said only until the bubble is up
-      zt.box.hidden = !info.frame; // no camera yet: nothing to show, and no empty box (the panel's hint says what to do)
+      // what to know about the bubble: first that it waits for something to show, then that it can go anywhere
+      note.textContent = info.layout > 0.01 ? 'Drag your bubble in “What others see” to put it anywhere in the video, or pick a corner.' : 'The bubble shows when a slide, picture or window is in your video.';
+      cameraFold.fold.hidden = !info.frame; // no camera yet: nothing to show, and no empty box (the panel's hint says what to do)
       for (const [v, b] of shapes) {
         b.classList.toggle('on', info.shape === v);
         b.setAttribute('aria-pressed', String(info.shape === v));

@@ -16,7 +16,7 @@ import { icon } from './icons.ts';
 import { createDeckSection } from './deck-panel.ts';
 import type { DeckActions } from './deck-panel.ts';
 import type { DeckInfo, Source } from './deck.ts';
-import { createPictureSection, createTextSection } from './paste-panel.ts';
+import { createFold, createPictureSection, createTextSection } from './paste-panel.ts';
 import { createLaserRow, createModeSwitch, createPresenterSection } from './presenter-panel.ts';
 import type { FaceStatus, PresenterActions } from './presenter-panel.ts';
 import type { LaserInfo } from './laser.ts';
@@ -86,7 +86,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 }
 
 const POSITION_KEY = `${BRAND.id}:panel-position`;
-const PREVIEW_KEY = `${BRAND.id}:preview-open`;
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -150,22 +149,32 @@ export function createPanel(actions: PanelActions): Panel {
   const tabList = el('div', 'tabs');
   tabList.setAttribute('role', 'tablist');
   type Tab = Source | 'text' | 'you';
-  const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement }>();
+  const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement; folds: HTMLElement }>();
   let tab: Tab = 'text';
-  for (const [name, key, section] of [['Text', 'text', text.section], ['Screen', 'screen', screen.section], ['Picture', 'picture', picture.section], ['Slides', 'slides', deck.section], ['You', 'you', you.section]] as const) {
+  let stackReady = false; // the stack of folds is made below
+  for (const [name, key, section, folds] of [['Text', 'text', text.section, text.folds], ['Screen', 'screen', screen.section, screen.folds], ['Picture', 'picture', picture.section, picture.folds], ['Slides', 'slides', deck.section, deck.folds], ['You', 'you', you.section, you.folds]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => setTab(key));
     tabList.append(b);
-    tabs.set(key, { button: b, section });
+    tabs.set(key, { button: b, section, folds });
   }
   function setTab(t: Tab): void {
     tab = t;
-    for (const [k, { button, section }] of tabs) {
+    for (const [k, { button, section, folds }] of tabs) {
       button.setAttribute('aria-selected', String(k === t));
       section.hidden = k !== t;
+      folds.hidden = k !== t;
     }
+    syncStack();
+  }
+  /** The stack of "What others see" and the folds takes no room (and no gap) when there is nothing in it. */
+  function syncStack(): void {
+    if (!stackReady) return;
+    let any = !previewBlock.hidden;
+    for (const { folds } of tabs.values()) if (!folds.hidden && !folds.classList.contains('empty')) any = true;
+    stack.hidden = !any;
   }
   setTab('text');
 
@@ -175,21 +184,8 @@ export function createPanel(actions: PanelActions): Panel {
   preview.height = 144;
   preview.setAttribute('role', 'img');
   preview.setAttribute('aria-label', 'What others in the call see');
-  const previewToggle = el('button', 'preview-label');
-  previewToggle.type = 'button';
-  previewToggle.append(el('span', undefined, 'What others see'), icon('chevron', 14));
-  let previewOpen = read(PREVIEW_KEY, true);
-  const setPreview = (open: boolean): void => {
-    previewOpen = open;
-    preview.hidden = !open;
-    previewToggle.setAttribute('aria-expanded', String(open));
-    write(PREVIEW_KEY, open);
-  };
-  previewToggle.addEventListener('click', () => {
-    setPreview(!previewOpen);
-    placeGrips();
-  });
-  setPreview(previewOpen);
+  let previewOpen = true;
+  let gripsReady = false; // the handles are made below
   // the main card on the preview has a handle on each corner (resize it, keeping its shape) and each side (change its shape)
   const outline = el('div', 'outline');
   const handles = el('div', 'handles');
@@ -205,16 +201,22 @@ export function createPanel(actions: PanelActions): Panel {
   handles.prepend(outline);
   const previewFrame = el('div', 'preview-frame');
   previewFrame.append(preview, handles);
-  const previewBlock = el('div', 'preview-block');
+  // "What others see" is the one picture to go by (Meet's own preview of you is a mirror), so it is the fold that is open at first: right under
+  // the tab's main button, with the controls in folds below it
+  const previewFold = createFold('preview', 'What others see', [previewFrame], true, (open) => {
+    previewOpen = open;
+    if (gripsReady) placeGrips();
+  });
+  const previewBlock = previewFold.fold;
+  previewBlock.classList.add('preview-block');
   previewBlock.hidden = true; // shown only while something is in the video
-  previewBlock.append(previewToggle, previewFrame);
 
   // the card can be dragged on the preview, and resized by scrolling on it; the preview is not mirrored, so it moves the way the mouse does
   // (the text is drawn on top, so it is the one under the mouse where they overlap)
   let deckNow: DeckInfo | null = null;
   let presenterNow: PresenterInfo | null = null;
   let textNow: TextCardInfo | null = null;
-  const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | null => {
+  const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | 'bubble' | null => {
     const b = preview.getBoundingClientRect();
     const hit = (c: { x: number; y: number; w: number; h: number } | null, f: { w: number; h: number } | null): boolean => {
       if (!c || !f) return false;
@@ -224,9 +226,18 @@ export function createPanel(actions: PanelActions): Panel {
     };
     if (textNow?.visible && hit(textNow.card, textNow.frame)) return 'text';
     if (deckNow?.visible && !deckNow.presenting && hit(deckNow.card, deckNow.frame)) return 'deck'; // in presentation mode it fills the video: nothing to drag
+    // you, in your bubble (drawn over what is shown, under the text): grab it anywhere on it and put it anywhere in the video
+    const you = presenterNow;
+    if (you?.on && you.layout > 0.9 && you.bubble && hit(you.bubble, deckNow?.frame ?? null) && deckNow?.frame) {
+      if (you.shape === 'rounded') return 'bubble';
+      const f = deckNow.frame;
+      const cx = ((e.clientX - b.left) / b.width) * f.w - (you.bubble.x + you.bubble.w / 2);
+      const cy = ((e.clientY - b.top) / b.height) * f.h - (you.bubble.y + you.bubble.h / 2);
+      if (Math.hypot(cx, cy) <= you.bubble.w / 2) return 'bubble'; // a circle: not the square's corners
+    }
     return null;
   };
-  let previewDrag: { id: number; x: number; y: number; card: 'text' | 'deck' } | null = null;
+  let previewDrag: { id: number; x: number; y: number; card: 'text' | 'deck' | 'bubble' } | null = null;
   preview.addEventListener('pointerdown', (e) => {
     const over = e.button === 0 ? overCard(e) : null;
     if (!over) return;
@@ -245,7 +256,10 @@ export function createPanel(actions: PanelActions): Panel {
       return;
     }
     const b = preview.getBoundingClientRect();
-    (previewDrag.card === 'text' ? actions.text : actions).dragBy((e.clientX - previewDrag.x) / b.width, (e.clientY - previewDrag.y) / b.height);
+    const dx = (e.clientX - previewDrag.x) / b.width;
+    const dy = (e.clientY - previewDrag.y) / b.height;
+    if (previewDrag.card === 'bubble') actions.presenter.moveBy(dx, dy);
+    else (previewDrag.card === 'text' ? actions.text : actions).dragBy(dx, dy);
     previewDrag.x = e.clientX;
     previewDrag.y = e.clientY;
   });
@@ -261,7 +275,7 @@ export function createPanel(actions: PanelActions): Panel {
     'wheel',
     (e) => {
       const over = overCard(e);
-      if (!over) return;
+      if (!over || over === 'bubble') return; // scrolling over the bubble scrolls the panel as usual
       e.preventDefault();
       (over === 'text' ? actions.text.resizeShown : actions.resizeBy)(Math.exp(-e.deltaY * 0.0025));
     },
@@ -335,6 +349,7 @@ export function createPanel(actions: PanelActions): Panel {
     node.addEventListener('pointercancel', end);
   }
 
+  gripsReady = true;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const foot = el('details', 'foot');
   foot.append(el('summary', undefined, 'Keys and hands'));
@@ -353,7 +368,11 @@ export function createPanel(actions: PanelActions): Panel {
   const lockLabel = el('span');
   let lockedShown: boolean | null = null;
   lock.addEventListener('click', () => actions.toggleLock());
-  body.append(modeSwitch.row, laserRow.row, tabList, hint, deck.section, text.section, picture.section, screen.section, you.section, lock, previewBlock, foot);
+  const stack = el('div', 'stack');
+  stack.append(previewBlock, deck.folds, text.folds, picture.folds, screen.folds, you.folds);
+  stackReady = true;
+  syncStack();
+  body.append(modeSwitch.row, laserRow.row, tabList, hint, deck.section, text.section, picture.section, screen.section, you.section, stack, lock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -584,7 +603,14 @@ export function createPanel(actions: PanelActions): Panel {
       deckNow = info.deck;
       textNow = info.text;
       previewBlock.hidden = !anyVisible;
-      preview.title = !anyVisible ? '' : info.presenter.on && !info.text.visible ? 'What others see' : 'Drag a card here to move it. Scroll on it to resize it. Drag the dots on its corners and sides to resize it or change its shape.';
+      syncStack();
+      preview.title = !anyVisible
+        ? ''
+        : info.presenter.on
+          ? info.text.visible
+            ? 'Drag the text card or your bubble to move it. Scroll on the text card to resize it.'
+            : 'What others see. Drag your bubble to put it anywhere in the video.'
+          : 'Drag a card here to move it. Scroll on it to resize it. Drag the dots on its corners and sides to resize it or change its shape.';
       placeGrips();
       card.dataset.state = info.state;
       statusText.textContent = info.status;
@@ -661,6 +687,7 @@ const CSS = `
     .small:not(:disabled):hover { background: var(--raise-2); }
     .small.primary:hover { background: var(--accent); filter: brightness(1.07); }
     .close:hover, .min:hover { background: var(--raise); color: var(--ink); }
+    .fold-head:hover { color: var(--ink); }
     .tab:hover { color: var(--ink); }
     .group .small:hover, .seg:hover { color: var(--ink); background: transparent; }
     .link:hover { text-decoration: underline; }
@@ -727,11 +754,19 @@ const CSS = `
   .lock { display: flex; align-items: center; justify-content: center; gap: 7px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: transform 140ms var(--ease), background-color 150ms, color 150ms; }
   .lock[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 
-  .preview-block { display: grid; gap: 6px; }
-  .preview-label { all: unset; display: flex; align-items: center; gap: 4px; width: fit-content; color: var(--ink-2); font-size: 12px; cursor: pointer; border-radius: 4px; }
-  .preview-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .preview-label svg { transition: transform 160ms var(--ease); }
-  .preview-label[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  /* "What others see" and the folds below it: one stack of titles with a hairline between, each opening to its controls */
+  .stack { display: grid; }
+  .folds { display: grid; }
+  .folds.empty { display: none; }
+  .fold { border-top: 1px solid var(--line); }
+  .fold-head { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; padding: 0 2px; border-radius: 6px; color: var(--ink-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: color 150ms; }
+  .fold[data-open="true"] > .fold-head { color: var(--ink); }
+  .fold-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .fold-head svg { flex: none; transition: transform 160ms var(--ease); }
+  .fold-head[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .fold-body { display: grid; gap: 12px; padding: 2px 0 14px; }
+  .folds > .file-row { padding-top: 10px; border-top: 1px solid var(--line); }
+  .folds > .note { padding-top: 8px; }
   .preview-frame { position: relative; }
   .handles { position: absolute; inset: 0; pointer-events: none; }
   .outline { position: absolute; border: 1.5px solid var(--accent); border-radius: 3px; pointer-events: none; }
@@ -768,5 +803,5 @@ const CSS = `
   .picker-foot .note { flex: 1; }
   .picker-foot .main { height: 32px; }
 
-  @media (prefers-reduced-motion: reduce) { .main, .small, .lock, .seg, .close, .min, .preview-label svg, .foot summary::before { transition-property: background-color, color; } .main:active, .small:active, .lock:active, .seg:active, .close:active, .min:active { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .main, .small, .lock, .seg, .close, .min, .fold-head svg, .foot summary::before { transition-property: background-color, color; } .main:active, .small:active, .lock:active, .seg:active, .close:active, .min:active { transform: none; } }
 `;

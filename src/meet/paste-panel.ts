@@ -5,6 +5,7 @@
 // "Show in my video" puts it in the video, as a clipboard can hold something private. Built with the DOM's own calls (Meet
 // requires Trusted Types). Pastes and drops reach these through panel.ts, which listens on the panel only.
 
+import { BRAND } from '../brand.ts';
 import type { Rect } from '../sheet/types.ts';
 import type { DeckInfo, Place } from './deck.ts';
 import type { TextInfo, VPlace } from './text-card.ts';
@@ -48,6 +49,8 @@ export interface TextView {
 
 export interface TabSection {
   section: HTMLElement;
+  /** The tab's folds (zoom, size and shape, the file), shown under "What others see" when this tab is the open one. */
+  folds: HTMLElement;
   update(info: DeckInfo): void;
   /** A key pressed while the panel has focus (not in the text box); true when it was used. */
   onKey(e: KeyboardEvent): boolean;
@@ -134,10 +137,79 @@ export function focusedIn(node: Node): Element | null {
   return (node.getRootNode() as ShadowRoot).activeElement ?? null;
 }
 
+// ---- folds: a heading that opens and closes a group of controls, so the panel stays short and "What others see" stays in front.
+// Whether one is open is remembered (in this browser) and shared by every fold with the same id, so Zoom and move is open or shut on
+// every tab at once. Nothing animates: a fold is opened a few times a session and the chevron turning says what happened.
+const foldViews = new Map<string, Set<{ node: HTMLElement; apply(open: boolean): void }>>();
+const foldMemory = new Map<string, boolean>();
+let foldCount = 0;
+const foldKey = (id: string): string => `${BRAND.id}:fold:${id}`;
+
+function foldStored(id: string): boolean | null {
+  const known = foldMemory.get(id);
+  if (known !== undefined) return known;
+  try {
+    const raw = localStorage.getItem(foldKey(id));
+    return raw === null ? null : raw === '1';
+  } catch {
+    return null; // storage blocked: the default, and what was chosen since is kept in memory
+  }
+}
+
+export interface Fold {
+  fold: HTMLElement;
+  open(): boolean;
+  setOpen(open: boolean): void;
+}
+
+/** A fold: `title` (a button, with a chevron) over `content`. `id` says which setting it shares with the others of that name. */
+export function createFold(id: string, title: string, content: readonly Node[], defaultOpen = false, onChange?: (open: boolean) => void): Fold {
+  const fold = el('div', 'fold');
+  const head = el('button', 'fold-head');
+  head.type = 'button';
+  head.append(el('span', undefined, title), icon('chevron', 14));
+  const body = el('div', 'fold-body');
+  body.append(...content);
+  body.id = `${BRAND.id}-fold-${id}-${++foldCount}`;
+  head.setAttribute('aria-controls', body.id);
+  fold.append(head, body);
+  let isOpen = foldStored(id) ?? defaultOpen;
+  const view = {
+    node: fold,
+    apply(open: boolean): void {
+      isOpen = open;
+      fold.dataset.open = String(open);
+      head.setAttribute('aria-expanded', String(open));
+      body.hidden = !open;
+      onChange?.(open);
+    },
+  };
+  let views = foldViews.get(id);
+  if (!views) foldViews.set(id, (views = new Set()));
+  views.add(view);
+  view.apply(isOpen);
+  const setOpen = (open: boolean): void => {
+    foldMemory.set(id, open);
+    try {
+      localStorage.setItem(foldKey(id), open ? '1' : '0');
+    } catch {
+      // storage blocked: it lasts until the page reloads
+    }
+    for (const v of [...views!]) {
+      if (v !== view && !v.node.isConnected) views!.delete(v); // a panel that was closed
+      else v.apply(open);
+    }
+  };
+  head.addEventListener('click', () => setOpen(!isOpen));
+  return { fold, open: () => isOpen, setOpen };
+}
+
 // ------------------------------------------------------------------ Text
 
 export interface TextSection {
   section: HTMLElement;
+  /** The font, size and place, in folds under "What others see". */
+  folds: HTMLElement;
   update(view: TextView): void;
   onKey(e: KeyboardEvent): boolean;
   destroy(): void;
@@ -224,9 +296,12 @@ export function createTextSection(actions: TextCardActions): TextSection {
   });
   const foot = el('div', 'file-row end');
   foot.append(clear);
-  const adjust = el('div', 'adjust');
-  adjust.append(place.row, vplace.row);
-  section.append(box, look, sizeRow, preview, fit, main, adjust, foot);
+  // the words, the Show button and what the card will look like stay in view; the font, size and place are in folds under "What others see"
+  const folds = el('div', 'folds');
+  const lookFold = createFold('font', 'Font and size', [look, sizeRow]);
+  const placeFold = createFold('text-place', 'Place', [place.row, vplace.row]);
+  folds.append(lookFold.fold, placeFold.fold, foot);
+  section.append(box, preview, fit, main);
 
   let drawn: ImageBitmap | null = null;
   function drawPreview(pic: ImageBitmap | null): void {
@@ -253,6 +328,7 @@ export function createTextSection(actions: TextCardActions): TextSection {
 
   return {
     section,
+    folds,
     box,
     fill(text) {
       box.value = text;
@@ -545,18 +621,20 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
   fileRow.append(name, button('Change picture', 'link', () => input.click()));
   const ready = el('div', 'ready');
   ready.hidden = true;
-  const adjust = el('div', 'adjust');
-  adjust.classList.add('normal-only');
-  adjust.append(sizeRow, shape.row, place.row);
-  const look = el('div', 'view');
-  look.append(thumbBox, zoomRow);
-  ready.append(look, main, adjust, fileRow);
+  // the Show button stays in view; the zoom and the size, shape and place are in folds under "What others see"
+  const folds = el('div', 'folds empty');
+  const zoomFold = createFold('zoom', 'Zoom and move', [thumbBox, zoomRow]);
+  const cardFold = createFold('card', 'Size, shape and place', [sizeRow, shape.row, place.row]);
+  cardFold.fold.classList.add('normal-only'); // in presentation mode the picture fills the video: no size, shape or place
+  folds.append(zoomFold.fold, cardFold.fold, fileRow);
+  ready.append(main);
   section.append(input, message, drop, ready);
 
   let last: DeckInfo['pic'] | null = null;
 
   return {
     section,
+    folds,
     choose: () => input.click(),
     update(info) {
       const pic = info.pic;
@@ -564,6 +642,7 @@ export function createPictureSection(actions: PasteActions): TabSection & { choo
       const open = pic.state === 'ready';
       drop.hidden = open || pic.state === 'reading';
       ready.hidden = !open;
+      folds.classList.toggle('empty', !open);
       message.hidden = !pic.error && pic.state !== 'reading';
       message.textContent = pic.state === 'reading' ? `Opening ${pic.name}…` : pic.error;
       message.classList.toggle('busy', pic.state === 'reading');

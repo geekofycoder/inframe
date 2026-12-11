@@ -4,7 +4,7 @@
 // DOM's own calls (Meet requires Trusted Types). The sharing itself is screen.ts.
 
 import type { DeckInfo, Place } from './deck.ts';
-import { button, createZoomThumb, el, focusedIn, placeRow, shapeRow } from './paste-panel.ts';
+import { button, createFold, createZoomThumb, el, focusedIn, placeRow, shapeRow } from './paste-panel.ts';
 import type { TabSection } from './paste-panel.ts';
 
 export interface ScreenActions {
@@ -66,23 +66,26 @@ export function createScreenSection(actions: ScreenActions): TabSection {
   linkRow.append(another, stop);
   const live = el('div', 'ready');
   live.hidden = true;
-  const adjust = el('div', 'adjust');
-  adjust.classList.add('normal-only');
-  adjust.append(sizeRow, shape.row, place.row);
-  const look = el('div', 'view');
-  look.append(zt.box, zoomRow);
-  live.append(look, main, adjust, fileRow, linkRow);
+  // the Show button stays in view; the zoom and the size, shape and place are in folds under "What others see"
+  const folds = el('div', 'folds empty');
+  const zoomFold = createFold('zoom', 'Zoom and move', [zt.box, zoomRow]);
+  const cardFold = createFold('card', 'Size, shape and place', [sizeRow, shape.row, place.row]);
+  cardFold.fold.classList.add('normal-only'); // in presentation mode the window fills the video: no size, shape or place
+  folds.append(zoomFold.fold, cardFold.fold, fileRow, linkRow);
+  live.append(main);
   section.append(message, start, live);
 
   let state: DeckInfo['screen']['state'] = 'idle';
   return {
     section,
+    folds,
     update(info) {
       const s = info.screen;
       state = s.state;
       const sharing = s.state === 'live';
       start.hidden = sharing;
       live.hidden = !sharing;
+      folds.classList.toggle('empty', !sharing);
       share.disabled = s.asking;
       share.textContent = s.asking ? 'Choose a window in the Chrome box…' : 'Share a window';
       another.disabled = s.asking;
