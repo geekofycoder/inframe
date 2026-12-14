@@ -72,6 +72,8 @@ const check = (name, ok, detail = '') => {
 };
 const waitFor = (p, fn, arg, timeout = 30000) => p.waitForFunction(fn, arg, { timeout, polling: 100 }).then(() => true, () => false);
 
+let helper = null; // the terminal helper the Terminal checks run against
+
 try {
   // ======================================================== the site's page and the bookmark elsewhere
   const pageCtx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
@@ -157,7 +159,7 @@ try {
   check('meet: before the camera, the panel says it is waiting for it and says what to do', (await panelState()) === 'warn' && /off and on once/.test(await panelText()));
   // ---- the tool as it is first opened: no camera yet. Presentation mode must fit, and the panel must not scroll or run off its edge
   const pushedOut = () => sr((r) => { const panel = r.querySelector('.panel'); const edge = panel.getBoundingClientRect().right - 16 + 0.6; const wide = [...r.querySelectorAll('.panel *')].filter((e) => e.offsetParent !== null && !['bar', 'body', 'close'].includes(e.className) && e.getBoundingClientRect().width && e.getBoundingClientRect().right > edge).map((e) => e.className || e.tagName); return { over: panel.scrollWidth - panel.clientWidth, wide: wide.slice(0, 4) }; });
-  const fitsEverywhere = async () => { for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'You']) { await clickText(t); await p.waitForTimeout(120); const o = await pushedOut(); if (o.over > 0 || o.wide.length) return `${t}: ${JSON.stringify(o)}`; } return ''; };
+  const fitsEverywhere = async () => { for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'Terminal', 'You']) { await clickText(t); await p.waitForTimeout(120); const o = await pushedOut(); if (o.over > 0 || o.wide.length) return `${t}: ${JSON.stringify(o)}`; } return ''; };
   const scrolled = () => sr((r) => { const c = r.querySelector('.panel'); return { x: c.scrollWidth - c.clientWidth, y: c.scrollHeight - c.clientHeight, left: c.scrollLeft }; });
   const panelOpacity = () => sr((r) => Number(getComputedStyle(r.querySelector('.panel')).opacity));
   // ---- folds: the controls are in folds that start shut, so the panel is short and "What others see" is the picture to go by
@@ -178,7 +180,7 @@ try {
   await clickText('Presentation');
   await p.waitForTimeout(400);
   let off = '';
-  for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'You']) {
+  for (const t of ['Text', 'Screen', 'Picture', 'Slides', 'Terminal', 'You']) {
     await clickText(t);
     await p.waitForTimeout(120);
     const sc = await scrolled();
@@ -188,6 +190,13 @@ try {
   check('camera off: in presentation mode, on every tab, the panel does not scroll (neither way) and nothing runs past its edge', off === '', off);
   await clickText('You');
   check('camera off: the You tab shows no empty camera box (nothing to show yet): just the shape, size and corner', await sr((r) => { const t = r.querySelector('.panel [aria-label^="Your camera"]'); return !!t && t.offsetParent === null && ['Circle', 'Rounded'].every((x) => [...r.querySelectorAll('button')].some((b) => b.textContent === x && b.offsetParent !== null)); }));
+  const camHint = () => sr((r) => { const h = r.querySelector('.body > .hint'); return !!h && !h.hidden; });
+  await clickText('Terminal');
+  const hintOnTerminal = await camHint();
+  await clickText('Text');
+  const hintOnText = await camHint();
+  check('camera off: the camera warning is not shown on the Terminal tab (a terminal does not need the camera), and is on the other tabs', hintOnTerminal === false && hintOnText === true, JSON.stringify({ hintOnTerminal, hintOnText }));
+  await clickText('You');
   // see-through while presenting: it shows what is behind it until you reach for it
   await p.evaluate(() => document.activeElement?.blur?.());
   await sr((r) => r.activeElement?.blur());
@@ -255,7 +264,7 @@ try {
   check('meet: with nothing shown, the video is just the camera', empty.light < 0.2, `${(empty.light * 100).toFixed(1)}% light`);
 
   // ---- the panel opens on Text, and the tabs run Text, Screen, Picture, Slides
-  check('tabs: the tabs run Text, Screen, Picture, Slides (the You tab waits for presentation mode), and the panel opens on Text', (await sr((r) => [...r.querySelectorAll('.tab')].filter((t) => t.offsetParent !== null).map((t) => t.textContent).join())) === 'Text,Screen,Picture,Slides' && (await sr((r) => [...r.querySelectorAll('.tab')].some((t) => t.textContent === 'You' && t.offsetParent === null))) && (await sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent)) === 'Text');
+  check('tabs: the tabs run Text, Screen, Picture, Slides, Terminal (the You tab waits for presentation mode), and the panel opens on Text', (await sr((r) => [...r.querySelectorAll('.tab')].filter((t) => t.offsetParent !== null).map((t) => t.textContent).join())) === 'Text,Screen,Picture,Slides,Terminal' && (await sr((r) => [...r.querySelectorAll('.tab')].some((t) => t.textContent === 'You' && t.offsetParent === null))) && (await sr((r) => [...r.querySelectorAll('.tab')].find((t) => t.getAttribute('aria-selected') === 'true')?.textContent)) === 'Text');
   await clickText('Slides');
 
   // ---- a PowerPoint deck: the sample
@@ -284,7 +293,7 @@ try {
     return { names: Object.keys(heads), ok: before(main, heads['What others see']) && before(heads['What others see'], heads['Zoom and move']) && before(heads['Zoom and move'], heads['Size, shape and place']) && before(heads['Size, shape and place'], file) };
   });
   check('folds: on Slides the order is the Show button, "What others see", "Zoom and move", "Size, shape and place", then the file', order.ok, JSON.stringify(order));
-  const pvTop = () => sr((r) => r.querySelector('.preview').getBoundingClientRect().top);
+  const pvTop = () => sr((r) => r.querySelector('.preview').getBoundingClientRect().top - r.querySelector('.panel').getBoundingClientRect().top); // from the panel's own top: a tall panel that the window had pushed up goes back to its place when it gets shorter, and that is not the picture moving in the panel
   const top0 = await pvTop();
   await clickFold('Zoom and move');
   await clickFold('Size, shape and place');
@@ -864,6 +873,104 @@ try {
   await clickText('Show in my video');
   check('screen: back on Slides, the slide shows again', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG));
 
+  // ---- the Terminal tab: share your terminal, join a session. A real helper (terminal/host.mjs) runs a real program; a second page is the guest
+  const { startHost } = await import(new URL('../terminal/host.mjs', import.meta.url).href);
+  const helperEvents = [];
+  helper = await startHost({ command: '/bin/sh', args: ['-c', 'printf "\\033[1;32mgreen\\033[0m plain\\r\\n"; exec cat'], cols: 48, rows: 14, adminPort: 0, guestPort: 0, localOrigins: true, holdMs: 400, ngrokApi: 'http://127.0.0.1:1/', log: (m) => helperEvents.push(m) });
+  const HELPER_KEY = `${BRAND.id}:terminal:helper`;
+  const termText = (s) => s((r) => [...r.querySelectorAll('.term-row')].map((x) => x.textContent).join('\n'));
+  const termNote = (s) => s((r) => r.querySelector('.term-note')?.textContent ?? '');
+  const termBadge = (s) => s((r) => r.querySelector('.term-badge')?.textContent ?? '');
+  const panelWidth = () => sr((r) => r.querySelector('.panel').getBoundingClientRect().width);
+  const termLive = (pg) => waitFor(pg, (id) => document.getElementById(id)?.shadowRoot.querySelector('.term-screen')?.offsetParent !== null, PANEL, 10000);
+  await clickText('Terminal');
+  await p.waitForTimeout(200);
+  check('terminal: the Terminal tab offers to share your terminal or join a session, and the panel is wider (a terminal needs its columns)', (await sr((r) => ['Share your terminal', 'Join a session'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null)))) && (await panelWidth()) > 480, String(await panelWidth()));
+  check('terminal: "What others see" is not shown on it (it says nothing about a terminal)', await sr((r) => [...r.querySelectorAll('.fold-head')].every((h) => h.textContent.trim() !== 'What others see' || h.offsetParent === null)));
+  await p.evaluate((k) => localStorage.setItem(k, 'ws://127.0.0.1:1/admin'), HELPER_KEY);
+  await clickText('Share your terminal');
+  check('terminal: with no helper running, Share says what to run, and stays on the start screen', await waitFor(p, (id) => /npm run terminal/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null)));
+  await p.evaluate(([k, port]) => localStorage.setItem(k, `ws://127.0.0.1:${port}/admin`), [HELPER_KEY, helper.adminPort]);
+  await clickText('Share your terminal');
+  check('terminal: with the helper running, Share shows the program\'s screen, with its colours', (await termLive(p)) && (await waitFor(p, (id) => /green plain/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await sr((r) => { const sp = r.querySelector('.term-row span'); return sp?.textContent === 'green' && getComputedStyle(sp).color === 'rgb(13, 188, 121)' && Number(getComputedStyle(sp).fontWeight) >= 600; })));
+  check('terminal: the host sees "Let others type" (off), "Copy link" and "Stop sharing", and that nobody has joined', await waitFor(p, (id) => { const r = document.getElementById(id).shadowRoot; const sw = r.querySelector('.term-bar [role="switch"]'); return sw && sw.getAttribute('aria-checked') === 'false' && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Copy link' && b.offsetParent !== null) && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Stop sharing' && b.offsetParent !== null) && /Nobody has joined/.test(r.querySelector('.term-note').textContent); }, PANEL, 6000));
+  check('terminal: a link that works on this computer only says so', await sr((r) => /this computer only/.test(r.querySelector('.term-warn')?.textContent ?? '') && r.querySelector('.term-warn').offsetParent !== null));
+  await shot('terminal-host');
+
+  // the host types
+  await p.evaluate(() => { window.__metKeys = 0; window.addEventListener('keydown', () => window.__metKeys++); window.addEventListener('keypress', () => window.__metKeys++); });
+  await p.locator(`#${PANEL} .term-screen`).focus();
+  await p.keyboard.type('typed by the host');
+  await p.keyboard.press('Enter');
+  check('terminal: the host types and the program shows it, and a line sent with Enter comes back (typed and echoed)', await waitFor(p, (id) => ([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join('\n').match(/typed by the host/g) ?? []).length >= 2, PANEL, 5000));
+  check('terminal: what is typed on it never reaches Meet\'s own key listeners', (await p.evaluate(() => window.__metKeys)) === 0);
+  const textBoxBefore = await sr((r) => r.querySelector('.text-box').value); // the Text tab was used earlier in this run
+  await p.evaluate(() => navigator.clipboard.writeText('pasted from the clipboard'));
+  await p.keyboard.press('ControlOrMeta+V');
+  check('terminal: a paste goes into the terminal, and not into the Text tab', (await waitFor(p, (id) => /pasted from the clipboard/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await sr((r, before) => r.querySelector('.text-box').value === before, textBoxBefore)));
+  await p.keyboard.press('Tab');
+  check('terminal: Tab goes to the program, not to the next button (and Ctrl+Shift+M leaves the terminal)', (await sr((r) => r.activeElement === r.querySelector('.term-screen'))) && (await (async () => { await p.keyboard.press('Control+Shift+M'); return sr((r) => r.activeElement !== r.querySelector('.term-screen')); })()));
+
+  // the guest
+  const joinLink = await (async () => { await p.locator(`#${PANEL} .term-bar button`, { hasText: 'Copy link' }).click(); await p.waitForTimeout(200); return p.evaluate(() => navigator.clipboard.readText()); })();
+  check('terminal: "Copy link" puts a long secret link on the clipboard', /^ws:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9_-]{30,}$/.test(joinLink));
+  const gctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const g = await gctx.newPage();
+  g.on('pageerror', (e) => problems.push(`guest pageerror: ${e.message}`));
+  g.on('console', (m) => { const t = m.text(); if (/TrustedScript|TrustedHTML|requires 'Trusted|Refused to|Content Security Policy/.test(t) || t.includes(`[${BRAND.name}]`)) problems.push(`guest ${m.type()}: ${t}`); });
+  await g.goto(MEET);
+  await g.evaluate(code);
+  await waitFor(g, (id) => !!document.getElementById(id), PANEL);
+  const gsr = (fn, arg) => g.evaluate(([id, src, a]) => new Function('root', 'arg', `return (${src})(root, arg)`)(document.getElementById(id)?.shadowRoot, a), [PANEL, fn.toString(), arg]);
+  const gclick = (t) => g.locator(`#${PANEL} button`, { hasText: new RegExp(`^${t}$`) }).first().click();
+  await gclick('Terminal');
+  await g.locator(`#${PANEL} .term-input`).nth(0).fill('not a link at all');
+  await gclick('Join a session');
+  check('terminal: a link that is not a session link is refused, with the reason', await waitFor(g, (id) => /not a session link|does not look like/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 3000));
+  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink.slice(0, -4) + 'abcd');
+  await gclick('Join a session');
+  check('terminal: a link with the wrong code cannot join, and says so', await waitFor(g, (id) => /Could not join/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000));
+  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink);
+  await g.locator(`#${PANEL} .term-input`).nth(1).fill('Ann');
+  await gclick('Join a session');
+  check('terminal: a guest pastes the link, gives a name and joins: the same screen, "Viewing only"', (await termLive(g)) && (await waitFor(g, (id) => /typed by the host/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await termBadge(gsr)) === 'Viewing only');
+  check('terminal: the host sees who has joined', await waitFor(p, (id) => /1 here: Ann/.test(document.getElementById(id).shadowRoot.querySelector('.term-note').textContent), PANEL, 5000), await termNote(sr));
+  const hostBefore = await termText(sr);
+  await g.locator(`#${PANEL} .term-screen`).focus();
+  await g.keyboard.type('GUESTKEYS');
+  await p.waitForTimeout(400);
+  check('terminal: a guest typing while the host has not allowed it changes nothing, and is told why', (await termText(sr)) === hostBefore && /not allowed typing/.test(await termNote(gsr)));
+  await p.locator(`#${PANEL} [role="switch"]`).click();
+  check('terminal: "Let others type" is on for the host, and the guest\'s badge changes to "You can type"', (await waitFor(p, (id) => document.getElementById(id).shadowRoot.querySelector('.term-bar [role="switch"]').getAttribute('aria-checked') === 'true', PANEL, 4000)) && (await waitFor(g, (id) => /You can type/.test(document.getElementById(id).shadowRoot.querySelector('.term-badge').textContent), PANEL, 4000)));
+  await p.waitForTimeout(500); // the host's own turn at the keyboard ends
+  await g.locator(`#${PANEL} .term-screen`).focus();
+  await g.keyboard.type('Annwrote');
+  check('terminal: the guest types and the host sees it on their screen, and who is typing', (await waitFor(p, (id) => /Annwrote/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await waitFor(p, (id) => /Ann is typing/.test(document.getElementById(id).shadowRoot.querySelector('.term-note').textContent), PANEL, 3000)));
+  await shot('terminal-allowed');
+  if (SHOTS) await g.screenshot({ path: join(SHOTS, 'terminal-guest.png') });
+  await p.waitForTimeout(600);
+  await p.locator(`#${PANEL} [role="switch"]`).click();
+  check('terminal: turned off, the guest is back to "Viewing only" at once', await waitFor(g, (id) => /Viewing only/.test(document.getElementById(id).shadowRoot.querySelector('.term-badge').textContent), PANEL, 4000));
+  const afterOff = await termText(sr);
+  await g.locator(`#${PANEL} .term-screen`).focus();
+  await g.keyboard.type('AFTEROFF');
+  await p.waitForTimeout(400);
+  check('terminal: and what the guest types then goes nowhere', (await termText(sr)) === afterOff);
+  await p.locator(`#${PANEL} .term-bar button`, { hasText: 'Stop sharing' }).click();
+  check('terminal: "Stop sharing" ends the guest\'s session, with the reason, and offers Close', await waitFor(g, (id) => { const r = document.getElementById(id).shadowRoot; return /stopped sharing/.test(r.querySelector('.term-note').textContent) && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Close' && b.offsetParent !== null); }, PANEL, 5000));
+  check('terminal: the host can share again: a Share link button comes up', await waitFor(p, (id) => [...document.getElementById(id).shadowRoot.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Share link' && b.offsetParent !== null), PANEL, 4000));
+  await gclick('Close');
+  check('terminal: Close takes the guest back to the start screen, with Share and Join', await gsr((r) => r.querySelector('.term-start').offsetParent !== null));
+  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink);
+  await gclick('Join a session');
+  check('terminal: the old link does not open any more', await waitFor(g, (id) => /Could not join/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000));
+  await gctx.close();
+  await clickText('Text');
+  await p.waitForTimeout(200);
+  check('terminal: leaving the tab, the panel is its usual width again', Math.abs((await panelWidth()) - 296) <= 1, String(await panelWidth()));
+  check('terminal: the Terminal tab is picked out while a session is open', await sr((r) => [...r.querySelectorAll('.tab.live')].some((t) => t.textContent === 'Terminal')));
+  await clickText('Slides');
+
 
   // ======================================================== presentation mode: the picture fills the video, you in a bubble
   const mode = () => sr((r) => [...r.querySelectorAll('.modes .seg')].find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent ?? '');
@@ -882,7 +989,7 @@ try {
   await p.waitForTimeout(700);
   const normalCard = (await dbg()).card;
   await clickText('Presentation');
-  check('mode: Presentation switches it on, and the You tab appears and opens', await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG) && (await mode()) === 'Presentation' && (await tabNow()) === 'You' && (await tabsShown()) === 'Text,Screen,Picture,Slides,You');
+  check('mode: Presentation switches it on, and the You tab appears and opens', await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG) && (await mode()) === 'Presentation' && (await tabNow()) === 'You' && (await tabsShown()) === 'Text,Screen,Picture,Slides,Terminal,You');
   check('mode: the You tab is picked out as in the video while something is shown', await waitFor(p, (k) => window[k]?.().presenter.layout > 0.99, DEBUG, 5000) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).includes('You'))));
   await p.waitForTimeout(500);
   const vp = await pres();
@@ -1133,7 +1240,7 @@ try {
 
   // back to Normal: the card beside you, as before
   await clickText('Normal');
-  check('mode: Normal takes the bubble away and puts the window back on a card (as it was), and the You tab goes', await waitFor(p, (k) => window[k]?.().presenter.layout === 0 && !window[k]().deck.presenting, DEBUG, 5000) && (await mode()) === 'Normal' && (await tabsShown()) === 'Text,Screen,Picture,Slides' && (await tabNow()) !== 'You');
+  check('mode: Normal takes the bubble away and puts the window back on a card (as it was), and the You tab goes', await waitFor(p, (k) => window[k]?.().presenter.layout === 0 && !window[k]().deck.presenting, DEBUG, 5000) && (await mode()) === 'Normal' && (await tabsShown()) === 'Text,Screen,Picture,Slides,Terminal' && (await tabNow()) !== 'You');
   await p.waitForTimeout(900);
   const backCard = (await dbg()).card;
   check('mode: and the card is the size and place it had in Normal', Math.abs(backCard.w - normalCard.w) < 4 && Math.abs(backCard.x - normalCard.x) < 4 && Math.abs(backCard.h - normalCard.h) < 4, JSON.stringify({ normalCard, backCard }));
@@ -1186,6 +1293,7 @@ try {
   await sr((r) => r.querySelector('.close').click());
   check('close: × lets go of the shared window (Chrome\'s share ends)', await waitFor(p, () => window.screenTrack?.readyState === 'ended', null, 5000));
   check('close: × takes the panel off the page and closes the tool', await waitFor(p, ([id, k]) => !document.getElementById(id) && window[k]?.().open === false, [PANEL, DEBUG]));
+  check('close: × also lets go of the terminal helper (its link to this page ends; the helper keeps running)', await (async () => { for (let i = 0; i < 40; i++) { if (helperEvents.some((e) => /tab disconnected/.test(e))) return true; await new Promise((r) => setTimeout(r, 100)); } return false; })());
   await p.waitForTimeout(500);
   const framesAtClose = (await debug()).frames;
   const closedVideo = await region({ x: 0, y: 0, w: 2000, h: 2000 });
@@ -1224,6 +1332,7 @@ try {
 
   check('meet: no security-policy or Trusted Types complaints, and no errors, from start to finish', problems.length === 0, problems.slice(0, 4).join(' | '));
 } finally {
+  helper?.close();
   await browser.close();
   site.close();
   meet.close();

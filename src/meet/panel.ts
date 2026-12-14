@@ -6,7 +6,7 @@
 // the title bar shows when they do. Drag the title bar to move the panel (the arrow keys on it move it too); click it to fold.
 // The × at its right closes the tool (main.ts lets everything go); the bookmark opens a fresh one.
 //
-// Four tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts) and Screen (screen-panel.ts). The main card shows the slides,
+// Five tabs: Slides (deck-panel.ts), Text and Picture (paste-panel.ts), Screen (screen-panel.ts) and Terminal (terminal-panel.ts). The main card shows the slides,
 // the picture or a shared window (the last shown); the text is its own card, which can show beside it. A dot on a tab marks what is in the video. A paste on the panel (and only on the panel, so Meet's chat is untouched) goes to Text when the clipboard has
 // words, else to Picture when it has a picture; a dropped picture goes to Picture, a dropped .pptx or .xlsx to Slides. Pasted
 // or dropped text or pictures are never shown until Show: if that tab is in the video, the card is taken out first.
@@ -23,6 +23,7 @@ import type { LaserInfo } from './laser.ts';
 import type { PresenterInfo } from './presenter.ts';
 import { createScreenSection } from './screen-panel.ts';
 import type { ScreenActions } from './screen-panel.ts';
+import { createTerminalSection } from './terminal-panel.ts';
 import type { PasteActions, TextCardActions } from './paste-panel.ts';
 import type { TextCardInfo } from './text-card.ts';
 import { looksLikePicture } from './clip.ts';
@@ -138,6 +139,7 @@ export function createPanel(actions: PanelActions): Panel {
   const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
   const screen = createScreenSection(actions);
+  const terminal = createTerminalSection();
   const you = createPresenterSection(actions.presenter);
   const laserRow = createLaserRow(actions.presenter);
   const modeSwitch = createModeSwitch((presentation) => {
@@ -148,11 +150,11 @@ export function createPanel(actions: PanelActions): Panel {
   // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
   const tabList = el('div', 'tabs');
   tabList.setAttribute('role', 'tablist');
-  type Tab = Source | 'text' | 'you';
+  type Tab = Source | 'text' | 'you' | 'terminal';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement; folds: HTMLElement }>();
   let tab: Tab = 'text';
   let stackReady = false; // the stack of folds is made below
-  for (const [name, key, section, folds] of [['Text', 'text', text.section, text.folds], ['Screen', 'screen', screen.section, screen.folds], ['Picture', 'picture', picture.section, picture.folds], ['Slides', 'slides', deck.section, deck.folds], ['You', 'you', you.section, you.folds]] as const) {
+  for (const [name, key, section, folds] of [['Text', 'text', text.section, text.folds], ['Screen', 'screen', screen.section, screen.folds], ['Picture', 'picture', picture.section, picture.folds], ['Slides', 'slides', deck.section, deck.folds], ['Terminal', 'terminal', terminal.section, terminal.folds], ['You', 'you', you.section, you.folds]] as const) {
     const b = el('button', 'tab', name);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -166,6 +168,11 @@ export function createPanel(actions: PanelActions): Panel {
       button.setAttribute('aria-selected', String(k === t));
       section.hidden = k !== t;
       folds.hidden = k !== t;
+    }
+    if (stackReady) {
+      card.dataset.tab = t; // the Terminal tab makes the panel wider (CSS)
+      hint.hidden = !hintOn || t === 'terminal';
+      previewBlock.hidden = t === 'terminal' || !(deckNow?.visible || textNow?.visible); // "What others see" has nothing to say about a terminal
     }
     syncStack();
   }
@@ -216,6 +223,7 @@ export function createPanel(actions: PanelActions): Panel {
   let deckNow: DeckInfo | null = null;
   let presenterNow: PresenterInfo | null = null;
   let textNow: TextCardInfo | null = null;
+  let hintOn = false; // the panel has a hint to show (not shown on the Terminal tab: a terminal does not need the camera)
   const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | 'bubble' | null => {
     const b = preview.getBoundingClientRect();
     const hit = (c: { x: number; y: number; w: number; h: number } | null, f: { w: number; h: number } | null): boolean => {
@@ -369,10 +377,10 @@ export function createPanel(actions: PanelActions): Panel {
   let lockedShown: boolean | null = null;
   lock.addEventListener('click', () => actions.toggleLock());
   const stack = el('div', 'stack');
-  stack.append(previewBlock, deck.folds, text.folds, picture.folds, screen.folds, you.folds);
+  stack.append(previewBlock, deck.folds, text.folds, picture.folds, screen.folds, terminal.folds, you.folds);
   stackReady = true;
   syncStack();
-  body.append(modeSwitch.row, laserRow.row, tabList, hint, deck.section, text.section, picture.section, screen.section, you.section, stack, lock, foot);
+  body.append(modeSwitch.row, laserRow.row, tabList, hint, deck.section, text.section, picture.section, screen.section, terminal.section, you.section, stack, lock, foot);
   const card = el('section', 'panel');
   card.tabIndex = -1;
   card.setAttribute('aria-label', `${BRAND.name} panel`);
@@ -395,7 +403,7 @@ export function createPanel(actions: PanelActions): Panel {
     if (t instanceof HTMLTextAreaElement || t.isContentEditable) return; // typing (it stops its own keys going further)
     const lockKey = (e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (lockKey) actions.toggleLock();
-    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'screen' ? screen.onKey(e) : tab === 'you' ? false : picture.onKey(e));
+    const used = lockKey || (tab === 'slides' ? deck.onKey(e) : tab === 'text' ? text.onKey(e) : tab === 'screen' ? screen.onKey(e) : tab === 'you' || tab === 'terminal' ? false : picture.onKey(e));
     if (used) {
       e.preventDefault();
       e.stopPropagation(); // keys used here are not Meet's shortcuts
@@ -562,6 +570,7 @@ export function createPanel(actions: PanelActions): Panel {
       text.destroy();
       picture.destroy();
       screen.destroy();
+      terminal.destroy();
       you.destroy();
       gone.abort();
       sizeWatch.disconnect();
@@ -590,6 +599,7 @@ export function createPanel(actions: PanelActions): Panel {
       text.update({ text: info.text.text, on: info.text.visible, place: info.text.place, vplace: info.text.vplace });
       picture.update(info.deck);
       screen.update(info.deck);
+      terminal.update(info.deck);
       const anyVisible = info.deck.visible || info.text.visible;
       if (lockedShown !== info.locked) {
         lockedShown = info.locked;
@@ -599,10 +609,10 @@ export function createPanel(actions: PanelActions): Panel {
       lock.setAttribute('aria-pressed', String(info.locked));
       lock.classList.toggle('on', info.locked);
       lock.hidden = (!anyVisible && !info.locked) || (info.presenter.on && info.laser.on); // only while something is in the video (the panel stays short); with the laser on the hands are the laser, nothing to lock
-      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : k === 'you' ? info.presenter.on && info.deck.visible : info.deck.visible && info.deck.shown === k);
+      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : k === 'terminal' ? terminal.live() : k === 'you' ? info.presenter.on && info.deck.visible : info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
       textNow = info.text;
-      previewBlock.hidden = !anyVisible;
+      previewBlock.hidden = !anyVisible || tab === 'terminal';
       syncStack();
       preview.title = !anyVisible
         ? ''
@@ -615,7 +625,8 @@ export function createPanel(actions: PanelActions): Panel {
       card.dataset.state = info.state;
       statusText.textContent = info.status;
       statusText.hidden = !info.status;
-      hint.hidden = !info.hint;
+      hintOn = !!info.hint;
+      hint.hidden = !hintOn || tab === 'terminal';
       hint.textContent = info.hint;
     },
   };
@@ -788,6 +799,26 @@ const CSS = `
   .foot[open] summary::before { transform: rotate(45deg); }
   .foot summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .help { display: grid; gap: 8px; margin: 10px 0 0; padding-left: 14px; }
+
+  /* the Terminal tab: a terminal needs its columns, so the panel is wider while it is open */
+  .panel[data-tab="terminal"] { width: min(520px, calc(100vw - 32px)); }
+  .term, .term-live { display: grid; gap: 10px; }
+  .term-or { margin: 2px 0 0; display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12px; }
+  .term-or::before, .term-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .term-input { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--raise); color: var(--ink); font: inherit; font-size: 13px; }
+  .term-input::placeholder { color: var(--ink-3); }
+  .term-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .term-spacer { flex: 1; }
+  .term-bar .small[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }
+  .term-badge { padding: 3px 9px; border-radius: 999px; background: var(--raise); color: var(--ink-2); font-size: 12px; font-weight: 500; }
+  .term-badge.on { background: var(--accent-soft); color: var(--accent); }
+  .term-screen { position: relative; padding: 8px; border-radius: 8px; background: #0e0f11; box-shadow: 0 0 0 1px var(--line); overflow: hidden; cursor: text; }
+  .term-screen.readonly { cursor: default; }
+  .term-grid { position: relative; font: var(--fs, 11px)/var(--lh, 14px) ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; color: #e8eaed; font-variant-ligatures: none; }
+  .term-row { height: var(--lh, 14px); white-space: pre; overflow: hidden; }
+  .term-cursor { position: absolute; left: 0; top: 0; box-shadow: inset 0 0 0 1px var(--accent); pointer-events: none; }
+  .term-screen:focus .term-cursor { background: rgba(138,180,248,.6); }
+  .term-warn { padding: 8px 10px; border-radius: 8px; background: var(--raise); }
 
   .picker { position: fixed; inset: 0; overscroll-behavior: contain; z-index: 2147483647; display: grid; place-items: center; background: rgba(10,11,13,.66); outline: none; color: var(--ink); font: 13px/1.45 "Google Sans", Roboto, system-ui, sans-serif; }
   .picker-card { display: grid; gap: 12px; padding: 14px 16px 16px; border-radius: 14px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 24px 64px rgba(0,0,0,.6); max-width: 96vw; }
