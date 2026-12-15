@@ -381,6 +381,34 @@ async function startedIn(cwd: string, env: NodeJS.ProcessEnv, extra: string[] = 
   check('command line: help names the command as it was typed (the packaged one, or through npm)', helpPackaged.code === 0 && /^ {2}inframe-terminal \[options\]/m.test(helpPackaged.out) && /^ {2}npm run terminal -- \[options\]/m.test(helpNpm.out));
   const bad = await runCli(['--nonsense'], base, typed());
   check('command line: an unknown option is refused and the help is shown', bad.code === 2 && bad.out.includes('Unknown option') && bad.out.includes('--cwd'));
+
+  // Ctrl+C in the terminal where the helper runs is how a host ends everything (the Terminal tab says so)
+  {
+    const [admin, guest] = [await freePort(), await freePort()];
+    const child = spawn(process.execPath, [CLI, '--admin-port', String(admin), '--guest-port', String(guest), '/bin/cat'], { cwd: base, env: typed() });
+    const exited = new Promise<number | null>((res) => child.on('close', (code) => res(code)));
+    let host: Conn | null = null;
+    for (let tries = 0; tries < 60 && !host; tries++) {
+      const c = new Conn(`ws://127.0.0.1:${admin}/admin`);
+      if (await c.opened) host = c;
+      else await sleep(100);
+    }
+    if (!host) throw new Error('the helper did not start for the Ctrl+C check');
+    host.send({ t: 'share', on: true });
+    await until(() => host!.state.sharing && host!.state.url !== null);
+    const ann = new Conn(host.state.url!);
+    await ann.opened;
+    ann.send({ t: 'join', name: 'Ann' });
+    await until(() => ann.state.status === 'live');
+    child.kill('SIGINT'); // what Ctrl+C sends to a program running in a terminal window
+    const code = await Promise.race([exited, sleep(6000).then(() => 'still running')]);
+    check('Ctrl+C: in the helper\'s own terminal it ends the helper cleanly', code === 0, String(code));
+    const said = (c: Conn) => c.msgs.some((m) => m.t === 'end' && /closed the session/.test(m.reason));
+    // the "end" message comes first and the socket's close a moment later, so wait for both (reading the close at once was a flake)
+    const cut = (c: Conn) => said(c) && c.closed !== null;
+    check('Ctrl+C: the guest and the host\'s tab are both told the session was closed, then cut off', await until(() => cut(ann) && cut(host!)));
+    check('Ctrl+C: afterwards neither door is open, and the old link is dead', (await refused(`ws://127.0.0.1:${admin}/admin`)) && (await refused(host.state.url!)));
+  }
   rmSync(base, { recursive: true, force: true });
 }
 

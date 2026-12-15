@@ -147,6 +147,7 @@ export function createTerminalSection(siteBase: string): TerminalSection {
   const copyButton = button('Copy link', 'small', () => void copyLink());
   const shareAgain = button('Share link', 'small primary', () => client.share(true));
   const stopButton = button('Stop sharing', 'link', () => client.share(false));
+  stopButton.title = 'The guests leave and the link stops working. Your program keeps running.';
   const badge = el('span', 'term-badge');
   const leaveButton = button('Leave', 'link', () => leave());
   const closeButton = button('Close', 'link', () => leave());
@@ -167,7 +168,10 @@ export function createTerminalSection(siteBase: string): TerminalSection {
   warn.hidden = true;
   const stale = el('p', 'note term-warn');
   stale.hidden = true;
-  live.append(bar, screen, note, warn, stale);
+  // the host's way to end everything: the helper's own terminal gets the Ctrl+C (one typed on the shared screen goes to the program)
+  const endHint = el('p', 'note term-end', 'To end the session for everyone, press Ctrl+C in the terminal window where you ran the helper command (not on the shared screen above: that Ctrl+C goes to the program). Stop sharing only removes the guests, and the program keeps running.');
+  endHint.hidden = true;
+  live.append(bar, screen, note, warn, stale, endHint);
 
   section.append(message, start, live);
 
@@ -342,6 +346,7 @@ export function createTerminalSection(siteBase: string): TerminalSection {
     note.textContent = text;
     warn.hidden = !(host && s.sharing && s.local && !over);
     warn.textContent = 'This link works on this computer only. For other computers, run ngrok http 7681 first, then press Stop sharing and Share link.';
+    endHint.hidden = !host || over;
     stale.hidden = !(host && helperStale(s) && !over);
     stale.textContent = `Your helper is ${s.helper ? `version ${s.helper}` : 'an older version'} and this page expects ${HELPER_VERSION}. Stop the helper (Ctrl+C) and run the command again to update it.`;
   }

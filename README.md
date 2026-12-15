@@ -87,7 +87,8 @@ its screen live. It is not a picture of a window (that is the Screen tab): they 
   at a time** (whoever types first has the keyboard until they have paused for two seconds, so two people never mix their letters on one
   line; your own typing always takes it back). Turning it off takes the keyboard from a guest at once. It turns itself off if your
   tab goes away. **Stop sharing** ends every guest's session and kills the link; the program keeps running, and **Share link** gives a
-  new one.
+  new one. To end everything (the program too), press **Ctrl+C in the terminal window where you ran the helper command**: guests are told
+  "The host closed the session." and the link stops working. (Ctrl+C on the shared screen in Meet goes to the program, not to the helper.)
 - **Guest**: copy the link, open **Terminal**, paste it, give a name and press **Join a session**. Nothing to install. The badge
   says **Viewing only** or **You can type**; a line under the screen says who is typing. Names are made different from each other, and
   nobody can be called "Host". Tab goes to the program: **Ctrl+Shift+M** leaves the terminal with the keyboard. ⌘C copies a selection,
