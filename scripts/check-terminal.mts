@@ -2,15 +2,21 @@
 // helper (terminal/host.mjs) running a real program with a host and guests connected to it over real websockets, to prove who can
 // type and when: guests only while the host allows it, one at a time, never able to become the host, the old link dead once
 // sharing stops. The tab's own drawing is checked in the browser suite.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join as pathJoin } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { keyData } from '../src/meet/term-keys.ts';
-import { cleanName, cssColour, paletteColour, parseJoin } from '../src/meet/term-protocol.ts';
+import { cleanName, cssColour, HELPER_VERSION, helperCommand, helperFile, paletteColour, parseJoin } from '../src/meet/term-protocol.ts';
 import type { ServerMessage } from '../src/meet/term-protocol.ts';
-import { applyMessage, mayType, newState, typistName } from '../src/meet/term-client.ts';
+import { applyMessage, helperStale, mayType, newState, typistName } from '../src/meet/term-client.ts';
 import type { TermState } from '../src/meet/term-client.ts';
 import { createGate } from '../terminal/gate.mjs';
 import { createScreen } from '../terminal/screen.mjs';
-import { startHost } from '../terminal/host.mjs';
+import { defaultShell, invokedFrom, startHost } from '../terminal/host.mjs';
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = ''): void => {
@@ -49,6 +55,23 @@ check('join: a wss link, an https link and a bare address all become a websocket
 check('join: this computer works with plain ws, and a link with spaces or quotes round it', (join(`ws://127.0.0.1:7681/s/${T}`) as { url: string }).url === `ws://127.0.0.1:7681/s/${T}` && 'url' in join(`  "localhost:7681/s/${T}"  `));
 check('join: a plain ws link to another computer is refused on Meet (mixed content), with the reason', 'error' in join(`ws://192.168.1.5:7681/s/${T}`, true) && /secure/.test((join(`ws://192.168.1.5:7681/s/${T}`, true) as { error: string }).error) && 'url' in join(`ws://192.168.1.5:7681/s/${T}`, false));
 check('join: empty, not a link, and a path that is not a session are refused', 'error' in join('') && 'error' in join('hello world') && 'error' in join('wss://x.example/other') && 'error' in join('wss://x.example/s/short'));
+
+// ------------------------------------------------------------------ how a host starts the helper
+const SITE = 'https://geekofycoder.github.io/inframe/';
+check('helper command: one npx line naming the package on the site, in the version this page expects', helperCommand(SITE) === `npx ${SITE}inframe-terminal-${HELPER_VERSION}.tgz` && helperFile() === `inframe-terminal-${HELPER_VERSION}.tgz`);
+check('helper command: the same without the address\'s closing slash; no address (or a broken one) gives no command', helperCommand('https://geekofycoder.github.io/inframe') === helperCommand(SITE) && helperCommand('') === null && helperCommand('not an address') === null);
+check('default program: the user\'s shell; with none, bash, and PowerShell on Windows', defaultShell({ SHELL: '/bin/zsh' }, 'darwin') === '/bin/zsh' && defaultShell({}, 'linux') === '/bin/bash' && defaultShell({}, 'darwin') === '/bin/bash' && defaultShell({}, 'win32') === 'powershell.exe' && defaultShell({ SHELL: 'C:\\Git\\bash.exe' }, 'win32') === 'C:\\Git\\bash.exe');
+check('default folder: where npm was typed in (INIT_CWD), else where the helper runs', invokedFrom({ INIT_CWD: '/work/proj' }, '/repo') === '/work/proj' && invokedFrom({}, '/repo') === '/repo');
+{
+  const hi = (v?: string): ServerMessage => ({ t: 'hi', ...(v === undefined ? {} : { v }), you: { id: 1, name: 'Host', role: 'admin' }, cols: 10, rows: 2, everyone: false, sharing: false, url: null, local: true, people: [], typing: null });
+  const same = newState();
+  const other = newState();
+  const none = newState();
+  applyMessage(same, hi(HELPER_VERSION));
+  applyMessage(other, hi('0.0.1'));
+  applyMessage(none, hi());
+  check('version: the page\'s own version is fine; another, or none at all (an older helper), is out of date; nothing is said before hello', !helperStale(same) && helperStale(other) && other.helper === '0.0.1' && helperStale(none) && none.helper === '' && !helperStale(newState()));
+}
 
 // ------------------------------------------------------------------ the gate
 {
@@ -152,6 +175,15 @@ check('helper: the host door has one path only', await refused(`ws://127.0.0.1:$
 const a = new Conn(ADMIN);
 await a.opened;
 check('host: is told it is the host, the size, that nothing is shared and nobody else may type', await until(() => a.state.status === 'live' && a.state.you?.role === 'admin' && a.state.cols === 40 && a.state.rows === 8 && !a.state.sharing && !a.state.everyone && a.state.url === null));
+check('host: the helper says its version, the one this page expects', a.state.helper === HELPER_VERSION && !helperStale(a.state));
+{
+  const old = await startHost({ command: '/bin/cat', adminPort: 0, guestPort: 0, localOrigins: true, ngrokApi: 'http://127.0.0.1:1/', version: '0.0.1' });
+  const c = new Conn(`ws://127.0.0.1:${old.adminPort}/admin`);
+  await c.opened;
+  check('version: a helper of another version says so, and the page can tell it is out of date', await until(() => c.state.status === 'live') && c.state.helper === '0.0.1' && helperStale(c.state));
+  c.close();
+  old.close();
+}
 a.send({ t: 'share', on: true });
 check('host: starts sharing and gets a long secret link', await until(() => a.state.sharing && /^ws:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9_-]{30,}$/.test(a.state.url ?? '')) && a.state.local === true);
 const link = a.state.url!;
@@ -288,6 +320,69 @@ check('a helper cannot start on a port that is taken', await (async () => {
     h.close();
   }
 })());
+
+// ------------------------------------------------------------------ the command line (terminal/cli.mjs)
+const CLI = fileURLToPath(new URL('../terminal/cli.mjs', import.meta.url));
+const freePort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const port = (srv.address() as net.AddressInfo).port;
+      srv.close(() => res(port));
+    });
+  });
+/** The environment of a person typing the command: no npm around it, unless said. */
+const typed = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => {
+  const e: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const k of ['INIT_CWD', 'npm_lifecycle_event']) if (!(k in extra)) delete e[k];
+  return e;
+};
+const runCli = (args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> =>
+  new Promise((res) => {
+    const c = spawn(process.execPath, [CLI, ...args], { cwd, env });
+    let out = '';
+    c.stdout.on('data', (d) => (out += d));
+    c.stderr.on('data', (d) => (out += d));
+    c.on('close', (code) => res({ code, out }));
+  });
+/** Runs the helper with a program that writes where it started into where.txt, and says which folder that was. */
+async function startedIn(cwd: string, env: NodeJS.ProcessEnv, extra: string[] = []): Promise<{ where: string; banner: string }> {
+  const marker = pathJoin(cwd, 'where.txt');
+  rmSync(marker, { force: true }); // a run before this one may have left it
+  const [admin, guest] = [await freePort(), await freePort()];
+  const c = spawn(process.execPath, [CLI, '--admin-port', String(admin), '--guest-port', String(guest), ...extra, '/bin/sh', '-c', `pwd > '${marker}'; sleep 30`], { cwd, env });
+  let banner = '';
+  c.stdout.on('data', (d) => (banner += d));
+  const ok = await until(() => existsSync(marker) && readFileSync(marker, 'utf8').trim() !== '', 8000);
+  const where = ok ? readFileSync(marker, 'utf8').trim() : '';
+  c.kill('SIGTERM');
+  await new Promise((res) => c.on('close', res));
+  return { where, banner };
+}
+{
+  const base = realpathSync(mkdtempSync(pathJoin(tmpdir(), 'inframe-cli-')));
+  const dirA = pathJoin(base, 'a');
+  const dirB = pathJoin(base, 'b');
+  mkdirSync(dirA);
+  mkdirSync(dirB);
+
+  const plain = await startedIn(dirA, typed());
+  check('command line: with no folder named, the program starts in the folder it was run from', plain.where === dirA, plain.where);
+  check('command line: the start-up message says which folder is shared', plain.banner.includes(`Folder: ${dirA}`));
+  const viaNpm = await startedIn(dirA, typed({ INIT_CWD: dirB }));
+  check('command line: run through npm (which works from the package folder), it starts where npm was typed in', viaNpm.where === dirB, viaNpm.where);
+  const chosen = await startedIn(dirA, typed({ INIT_CWD: dirA }), ['--cwd', dirB]);
+  check('command line: --cwd names another folder, and wins', chosen.where === dirB, chosen.where);
+
+  const missing = await runCli(['--cwd', pathJoin(base, 'nowhere')], base, typed());
+  check('command line: a folder that does not exist is refused with its name, and nothing starts', missing.code === 2 && missing.out.includes('does not exist') && missing.out.includes('nowhere'), missing.out.trim().slice(0, 100));
+  const helpPackaged = await runCli(['--help'], base, typed());
+  const helpNpm = await runCli(['--help'], base, typed({ npm_lifecycle_event: 'terminal' }));
+  check('command line: help names the command as it was typed (the packaged one, or through npm)', helpPackaged.code === 0 && /^ {2}inframe-terminal \[options\]/m.test(helpPackaged.out) && /^ {2}npm run terminal -- \[options\]/m.test(helpNpm.out));
+  const bad = await runCli(['--nonsense'], base, typed());
+  check('command line: an unknown option is refused and the help is shown', bad.code === 2 && bad.out.includes('Unknown option') && bad.out.includes('--cwd'));
+  rmSync(base, { recursive: true, force: true });
+}
 
 if (failed) {
   console.log(`\n${failed} check(s) failed`);

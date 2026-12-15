@@ -11,6 +11,7 @@ import http from 'node:http';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { helperFile } from '../src/meet/term-protocol.ts';
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
 if (!process.env.SITE_URL && !existsSync(join(DIST, 'meet.js'))) {
@@ -887,14 +888,19 @@ try {
   await p.waitForTimeout(200);
   check('terminal: the Terminal tab offers to share your terminal or join a session, and the panel is wider (a terminal needs its columns)', (await sr((r) => ['Share your terminal', 'Join a session'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null)))) && (await panelWidth()) > 480, String(await panelWidth()));
   check('terminal: "What others see" is not shown on it (it says nothing about a terminal)', await sr((r) => [...r.querySelectorAll('.fold-head')].every((h) => h.textContent.trim() !== 'What others see' || h.offsetParent === null)));
+  const expectedCommand = `npx ${SITE}/${helperFile()}`;
+  check('terminal: the start screen names the one command that starts the helper, with a Copy command button', await sr((r, want) => { const code = r.querySelector('.term-cmd-text'); const b = [...r.querySelectorAll('.term-cmd button')].find((x) => x.textContent.trim() === 'Copy command'); return !!code && code.offsetParent !== null && code.textContent === want && !!b && b.offsetParent !== null; }, expectedCommand));
+  check('terminal: the helper package that command names is on the site (a real gzip file)', await (async () => { const r = await fetch(`${SITE}/${helperFile()}`); const bytes = new Uint8Array(await r.arrayBuffer()); return r.ok && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes.length > 10000; })());
+  check('terminal: Copy command puts exactly that command on the clipboard, and says so', await (async () => { await p.locator(`#${PANEL} .term-cmd button`, { hasText: 'Copy command' }).click(); await p.waitForTimeout(200); const clip = await p.evaluate(() => navigator.clipboard.readText()); const label = await sr((r) => r.querySelector('.term-cmd button').textContent.trim()); return clip === expectedCommand && label === 'Copied'; })());
   await p.evaluate((k) => localStorage.setItem(k, 'ws://127.0.0.1:1/admin'), HELPER_KEY);
   await clickText('Share your terminal');
-  check('terminal: with no helper running, Share says what to run, and stays on the start screen', await waitFor(p, (id) => /npm run terminal/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null)));
+  check('terminal: with no helper running, Share says to start the helper with the command below, and stays on the start screen', await waitFor(p, (id) => /Could not reach the helper[\s\S]*command below the button/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null)));
   await p.evaluate(([k, port]) => localStorage.setItem(k, `ws://127.0.0.1:${port}/admin`), [HELPER_KEY, helper.adminPort]);
   await clickText('Share your terminal');
   check('terminal: with the helper running, Share shows the program\'s screen, with its colours', (await termLive(p)) && (await waitFor(p, (id) => /green plain/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await sr((r) => { const sp = r.querySelector('.term-row span'); return sp?.textContent === 'green' && getComputedStyle(sp).color === 'rgb(13, 188, 121)' && Number(getComputedStyle(sp).fontWeight) >= 600; })));
   check('terminal: the host sees "Let others type" (off), "Copy link" and "Stop sharing", and that nobody has joined', await waitFor(p, (id) => { const r = document.getElementById(id).shadowRoot; const sw = r.querySelector('.term-bar [role="switch"]'); return sw && sw.getAttribute('aria-checked') === 'false' && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Copy link' && b.offsetParent !== null) && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Stop sharing' && b.offsetParent !== null) && /Nobody has joined/.test(r.querySelector('.term-note').textContent); }, PANEL, 6000));
   check('terminal: a link that works on this computer only says so', await sr((r) => /this computer only/.test(r.querySelector('.term-warn')?.textContent ?? '') && r.querySelector('.term-warn').offsetParent !== null));
+  check('terminal: the helper is the version this page expects, so there is no "out of date" note', await sr((r) => [...r.querySelectorAll('.term-warn')].every((w) => !/expects/.test(w.textContent) || w.offsetParent === null)));
   await shot('terminal-host');
 
   // the host types
@@ -964,6 +970,12 @@ try {
   await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink);
   await gclick('Join a session');
   check('terminal: the old link does not open any more', await waitFor(g, (id) => /Could not join/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000));
+  // a helper of another version: the host's tab says so, with what to do (the guest's browser becomes a second host, of this one)
+  const oldHelper = await startHost({ command: '/bin/cat', adminPort: 0, guestPort: 0, localOrigins: true, version: '0.0.1', ngrokApi: 'http://127.0.0.1:1/' });
+  await g.evaluate(([k, port]) => localStorage.setItem(k, `ws://127.0.0.1:${port}/admin`), [HELPER_KEY, oldHelper.adminPort]);
+  await gclick('Share your terminal');
+  check('terminal: a helper of another version is said to be out of date, with its version and what to do', await waitFor(g, (id) => [...document.getElementById(id).shadowRoot.querySelectorAll('.term-warn')].some((w) => w.offsetParent !== null && /version 0\.0\.1/.test(w.textContent) && /run the command again/.test(w.textContent)), PANEL, 12000));
+  oldHelper.close();
   await gctx.close();
   await clickText('Text');
   await p.waitForTimeout(200);

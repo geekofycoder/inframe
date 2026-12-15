@@ -3,6 +3,7 @@
 // `TermClient` adds the socket. Erasable TypeScript only: the checks load this file with `node`, and nothing here touches the page
 // until `connect` is called.
 
+import { HELPER_VERSION } from './term-protocol.ts';
 import type { ClientMessage, Cursor, Modes, Person, Role, Row, ServerMessage } from './term-protocol.ts';
 
 export type TermStatus = 'idle' | 'connecting' | 'live' | 'ended';
@@ -14,6 +15,8 @@ export interface TermState {
   /** True when it never got as far as showing the screen. */
   failed: boolean;
   you: Person | null;
+  /** The version the helper said it is (empty from a helper too old to say). */
+  helper: string;
   cols: number;
   rows: number;
   lines: Row[];
@@ -34,6 +37,7 @@ export function newState(): TermState {
     message: '',
     failed: false,
     you: null,
+    helper: '',
     cols: 64,
     rows: 24,
     lines: [],
@@ -54,6 +58,9 @@ export interface Change {
   state: boolean;
 }
 
+/** True when the helper is a different version from the one this page was built for (and has said hello). */
+export const helperStale = (s: TermState): boolean => s.status === 'live' && s.helper !== HELPER_VERSION;
+
 const fit = (rows: Row[], n: number): Row[] => Array.from({ length: n }, (_, y) => rows[y] ?? []);
 
 export function applyMessage(s: TermState, m: ServerMessage): Change {
@@ -62,6 +69,7 @@ export function applyMessage(s: TermState, m: ServerMessage): Change {
       s.status = 'live';
       s.message = '';
       s.you = m.you;
+      s.helper = m.v ?? '';
       s.cols = m.cols;
       s.rows = m.rows;
       s.everyone = m.everyone;

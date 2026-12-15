@@ -75,9 +75,13 @@ turns blue while what it holds is in your video (so up to two tabs).
 The **Terminal** tab shares one terminal (a shell, or a program such as Claude Code, Codex or Pi) with the people on the call, who see
 its screen live. It is not a picture of a window (that is the Screen tab): they can type in it too, when you allow it.
 
-- **Host**: in a terminal on your own computer, in this folder, run `npm run terminal` (or `npm run terminal -- claude` to share that
-  program instead of a shell). That is the **helper**: it runs the program in one real terminal and keeps its screen. Then in
-  Meet open **Terminal** and press **Share your terminal**: the panel widens and shows the program's screen, and you can type in it. **Copy
+- **Host**: in a terminal on your own computer, in the folder you want to share, run the command the **Terminal** tab shows (it has a
+  **Copy command** button). It looks like `npx https://geekofycoder.github.io/inframe/inframe-terminal-0.1.0.tgz`; add a program after it
+  (for example `claude`) to share that instead of a shell. That is the **helper**: it runs the program in one real terminal, starting in
+  the folder you ran it from (`--cwd DIR` chooses another), and keeps its screen. It needs Node.js and nothing else: no copy of this
+  repository and no `npm install`; npm fetches the 85 KB package from this site, and one library (the terminal itself) the first
+  time. Without a program it shares your shell, or PowerShell on Windows. Inside this repository, `npm run terminal` does the same.
+  Then in Meet open **Terminal** and press **Share your terminal**: the panel widens and shows the program's screen, and you can type in it. **Copy
   link** puts the session link on your clipboard (a long secret: whoever has it can watch, so send it only to people on the call).
 - **Let others type** (a switch, off at first): **off**, only you can type and everyone else watches; **on**, anyone can, **one person
   at a time** (whoever types first has the keyboard until they have paused for two seconds, so two people never mix their letters on one
@@ -91,10 +95,17 @@ its screen live. It is not a picture of a window (that is the Screen tab): they 
 - **Other computers**: the link works on the host's computer only until a tunnel is put in front of the guest port. Run `ngrok http 7681`
   in another terminal, then press Share (the helper finds the tunnel by itself and makes a `wss://` link; Meet allows only secure
   links to other computers). Never tunnel the host's own port (7682). `--public <url>` sets the address by hand.
+- **Updating**: the command carries the helper's version, so running it again gets the helper this page was built for. If the helper
+  you have running is another version, the host's tab says so and what to do.
 - **How it is kept safe**: the helper decides who may type for every key, so a changed page gets nowhere; the host door answers only this
   computer and only a page on meet.google.com; the guest door is shut until you share, and opens only for the secret link; links are
   new each time you share; pastes cannot end their own wrapper early; guests are rate limited. Anyone who can type runs commands as you,
-  so share a throwaway folder or container with no secrets in it, and keep the switch off while an agent asks to run something.
+  so share a throwaway folder or container with no secrets in it, and keep the switch off while an agent asks to run something. The
+  command runs a small program from this site on your computer, with your permissions: it is one readable file (`scripts/build-helper.mjs`
+  builds it from `terminal/`), and its one outside library comes from npm.
+- **Not tried**: a real Meet call (does Chrome ask to let the page reach your computer?), a host on Windows or Linux, and any Node
+  other than 26 (the package says 20 or newer, which is a guess from what it uses). `npm run test:helper` runs the real route (npx, a
+  cold cache, an empty folder) against a copy served from this computer.
 - **Not built**: scrolling back through earlier output (guests see the screen, as a full-screen program draws it), the mouse, an
   input method for Chinese, Japanese or Korean, resizing the terminal (`--cols` and `--rows` set it), a link that works without
   a tunnel for people outside your network, and a way to give the keyboard to one named guest.
@@ -194,12 +205,13 @@ there; in the sent video the card is on the other side, and its writing reads th
 ```
 npm install
 npm run dev            # http://localhost:5173/  (and /dev/slides.html draws every slide of a file, for checking rendering)
-npm run build          # the page, then meet.js
-npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble
+npm run build          # the page, then meet.js, then the helper package (dist/inframe-terminal-<version>.tgz, which the site serves)
+npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble, the laser, the shared terminal and its helper package
 npm run test:browser   # Chrome with a test camera: the page, and the whole tool on a stand-in for Meet
 npm run test:live      # the same against the published site
 npm run sample         # rebuild the two samples (Python with XlsxWriter, python-pptx and Pillow; the built files are committed)
-npm run terminal       # the terminal helper for the Terminal tab (npm run terminal -- claude shares that program)
+npm run terminal       # the terminal helper for the Terminal tab, from this repository (npm run terminal -- claude shares that program)
+npm run test:helper    # the helper the way a host runs it: npx from a web address, in an empty folder, with a cold npm cache (needs the network)
 npm run serve          # serve the built site from this computer, with a bookmark for it, to try a change on a real Meet call before publishing
 npm run deploy         # build, then publish dist/ to GitHub Pages
 ```
@@ -237,7 +249,7 @@ screens, other browsers.
 - `index.html`, `src/page.ts`, `src/instructions-page.ts`, `src/style.css`: the site's page
 - `src/brand.ts`: the name, in one place
 - `src/bookmarklet.ts`: the bookmark (the Meet loader)
-- `terminal/`: the helper for the Terminal tab (`host.mjs` the program, `gate.mjs` who may type, `screen.mjs` the screen kept as coloured lines); `src/meet/`: `terminal-panel.ts`, `term-client.ts`, `term-keys.ts` and `term-protocol.ts` (the tab and what it says to the helper), `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` and `face-model.ts` (MediaPipe's hand and face models on the page's thread, loaded by `vision.ts`), `presenter.ts` (the presentation-mode bubble),
+- `terminal/`: the helper for the Terminal tab (`host.mjs` the program, `gate.mjs` who may type, `screen.mjs` the screen kept as coloured lines, `cli.mjs` the command line), and `scripts/build-helper.mjs` (bundles it into the package the site serves); `src/meet/`: `terminal-panel.ts`, `term-client.ts`, `term-keys.ts` and `term-protocol.ts` (the tab and what it says to the helper), `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` and `face-model.ts` (MediaPipe's hand and face models on the page's thread, loaded by `vision.ts`), `presenter.ts` (the presentation-mode bubble),
   `deck.ts` (slides, modes, snapshots, the card), `deck-gestures.ts` (the two-finger move), `panel.ts`, `deck-panel.ts` and `presenter-panel.ts` (the panel,
   the snapshot picker and the You tab)
 - `src/sheet/`: reading and drawing: `open.ts` (which kind), `zip.ts`, `pptx.ts` (PowerPoint), `read.ts` and `chart.ts` (Excel, and

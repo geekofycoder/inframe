@@ -9,14 +9,14 @@
 import { BRAND } from '../brand.ts';
 import { button, el } from './paste-panel.ts';
 import type { TabSection } from './paste-panel.ts';
-import { TermClient, mayType, typistName } from './term-client.ts';
+import { TermClient, helperStale, mayType, typistName } from './term-client.ts';
 import type { Change } from './term-client.ts';
 import { keyData } from './term-keys.ts';
-import { cssColour, FLAG, parseJoin } from './term-protocol.ts';
+import { cssColour, FLAG, HELPER_VERSION, helperCommand, parseJoin } from './term-protocol.ts';
 import type { Run } from './term-protocol.ts';
 
 const NAME_KEY = `${BRAND.id}:terminal:name`;
-/** Where the host's tab finds its helper. A different port (npm run terminal -- --admin-port N) is set by this storage key. */
+/** Where the host's tab finds its helper. A different port (the helper's --admin-port N) is set by this storage key. */
 const HELPER_KEY = `${BRAND.id}:terminal:helper`;
 const HELPER_URL = 'ws://127.0.0.1:7682/admin';
 const FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
@@ -81,7 +81,8 @@ export interface TerminalSection extends TabSection {
   live(): boolean;
 }
 
-export function createTerminalSection(): TerminalSection {
+/** `siteBase` is the address of the InFrame site (where this script came from): the helper package is served from there. */
+export function createTerminalSection(siteBase: string): TerminalSection {
   const section = el('div', 'deck term');
   const folds = el('div', 'folds empty'); // nothing folds away here: the terminal and its few controls are the whole tab
 
@@ -113,10 +114,23 @@ export function createTerminalSection(): TerminalSection {
   linkInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') beginJoin();
   });
+  const command = helperCommand(siteBase);
+  const commandText = el('code', 'term-cmd-text', command ?? '');
+  const copyCommandButton = button('Copy command', 'small', () => void copyCommand());
+  const commandRow = el('div', 'term-cmd');
+  commandRow.append(commandText, copyCommandButton);
+  commandRow.hidden = !command;
   start.append(
     el('p', 'drop-title', 'Work in one terminal together'),
     shareButton,
-    el('p', 'drop-text', 'You choose when others can type. It needs the InFrame helper running on your computer.'),
+    el(
+      'p',
+      'drop-text',
+      command
+        ? 'You choose when others can type. Start the helper first: in a terminal, in the folder you want to share, run this (it needs Node.js). Add a program after it to share that instead of a shell, for example: claude.'
+        : 'You choose when others can type. It needs the InFrame helper running on your computer (see the instructions page).',
+    ),
+    commandRow,
     el('p', 'term-or', 'or join a session'),
     linkInput,
     nameInput,
@@ -151,7 +165,9 @@ export function createTerminalSection(): TerminalSection {
   note.setAttribute('aria-live', 'polite');
   const warn = el('p', 'note term-warn');
   warn.hidden = true;
-  live.append(bar, screen, note, warn);
+  const stale = el('p', 'note term-warn');
+  stale.hidden = true;
+  live.append(bar, screen, note, warn, stale);
 
   section.append(message, start, live);
 
@@ -164,7 +180,9 @@ export function createTerminalSection(): TerminalSection {
   let pendingShare = false;
   let blockedNote = 0;
 
-  const failHelp = 'Could not reach the helper on this computer. Open a terminal in the InFrame folder and run: npm run terminal (add a program after it to share that, for example: npm run terminal -- claude).';
+  const failHelp = command
+    ? 'Could not reach the helper on this computer. Start it first: run the command below the button in the folder you want to share, then press Share your terminal again. If it is already running, check that Chrome allows this page to connect to apps on your device (the lock icon next to the address, then Site settings).'
+    : 'Could not reach the helper on this computer. Start the InFrame helper first (see the instructions page), then press Share your terminal again.';
   const failJoin = 'Could not join. Check the link, and that the host is still sharing.';
 
   function beginShare(): void {
@@ -197,6 +215,16 @@ export function createTerminalSection(): TerminalSection {
     rowEls = [];
     builtFor = '';
     sync();
+  }
+  async function copyCommand(): Promise<void> {
+    if (!command) return;
+    try {
+      await navigator.clipboard.writeText(command);
+      copyCommandButton.textContent = 'Copied';
+    } catch {
+      copyCommandButton.textContent = 'Not copied';
+    }
+    window.setTimeout(() => (copyCommandButton.textContent = 'Copy command'), 1600);
   }
   async function copyLink(): Promise<void> {
     const url = client.state.url;
@@ -314,6 +342,8 @@ export function createTerminalSection(): TerminalSection {
     note.textContent = text;
     warn.hidden = !(host && s.sharing && s.local && !over);
     warn.textContent = 'This link works on this computer only. For other computers, run ngrok http 7681 first, then press Stop sharing and Share link.';
+    stale.hidden = !(host && helperStale(s) && !over);
+    stale.textContent = `Your helper is ${s.helper ? `version ${s.helper}` : 'an older version'} and this page expects ${HELPER_VERSION}. Stop the helper (Ctrl+C) and run the command again to update it.`;
   }
 
   // ---- keys and pastes on the screen

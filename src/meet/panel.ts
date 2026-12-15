@@ -50,6 +50,8 @@ export interface TextActions extends TextCardActions {
 }
 
 export interface PanelActions extends DeckActions, PasteActions, ScreenActions {
+  /** The address of the site this script came from (the bookmark's data-base); the Terminal tab names the helper package on it. */
+  siteBase: string;
   /** The × in the title bar. */
   close(): void;
   /** "Lock my gestures" / "Unlock my gestures" (and the L key). */
@@ -139,7 +141,7 @@ export function createPanel(actions: PanelActions): Panel {
   const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
   const screen = createScreenSection(actions);
-  const terminal = createTerminalSection();
+  const terminal = createTerminalSection(actions.siteBase);
   const you = createPresenterSection(actions.presenter);
   const laserRow = createLaserRow(actions.presenter);
   const modeSwitch = createModeSwitch((presentation) => {
@@ -807,6 +809,9 @@ const CSS = `
   .term-or::before, .term-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
   .term-input { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--raise); color: var(--ink); font: inherit; font-size: 13px; }
   .term-input::placeholder { color: var(--ink-3); }
+  .term-cmd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .term-cmd-text { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--raise); color: var(--ink); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; overflow-wrap: anywhere; user-select: all; }
+  .term-cmd .small { flex: none; }
   .term-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .term-spacer { flex: 1; }
   .term-bar .small[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }

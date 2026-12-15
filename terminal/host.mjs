@@ -1,7 +1,12 @@
 // The InFrame terminal helper: run it on the computer whose terminal you want to share.
 //
-//   npm run terminal                 # a shell
-//   npm run terminal -- claude       # or any program: claude, codex, pi ...
+// Most people start it with one command from the folder they want to share (the Terminal tab shows it, with a Copy button):
+//
+//   npx <the address the tab shows>            # a shell, starting in the folder you ran it from
+//   npx <the address the tab shows> claude     # or any program: claude, codex, pi ...
+//
+// Inside this repository `npm run terminal` (or `npm run terminal -- claude`) does the same. terminal/cli.mjs starts it from the
+// command line, and scripts/build-helper.mjs bundles it into the small package the site serves.
 //
 // It runs the program in one real terminal and keeps its screen. Two doors lead to it:
 //   - the HOST door (127.0.0.1:7682, this computer only, and only from a page on meet.google.com): the host's InFrame tab. It
@@ -13,18 +18,27 @@
 // Everyone who can type runs commands as you. Use a throwaway folder or container, and keep secrets out of its environment.
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { statSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
 import { spawn } from '@lydell/node-pty';
-import { cleanName, isLoopback } from '../src/meet/term-protocol.ts';
+import { cleanName, HELPER_VERSION, isLoopback } from '../src/meet/term-protocol.ts';
 import { createGate, HOLD_MS } from './gate.mjs';
 import { createScreen } from './screen.mjs';
 
 const newToken = () => randomBytes(24).toString('base64url');
 
+/** The program to share when none is named: the user's own shell; where there is none (Windows) PowerShell, else bash. */
+export function defaultShell(env = process.env, platform = process.platform) {
+  if (env.SHELL) return env.SHELL;
+  return platform === 'win32' ? 'powershell.exe' : '/bin/bash';
+}
+
+/** The folder the helper was run from. `npm run` works from the package's own folder and says where it was typed in INIT_CWD. */
+export const invokedFrom = (env = process.env, cwd = process.cwd()) => env.INIT_CWD || cwd;
+
 export async function startHost(options = {}) {
   const o = {
-    command: process.env.SHELL || '/bin/bash',
+    command: defaultShell(),
     args: [],
     cols: 64,
     rows: 24,
@@ -39,6 +53,7 @@ export async function startHost(options = {}) {
     holdMs: HOLD_MS,
     maxGuests: 12,
     ngrokApi: 'http://127.0.0.1:4040/api/tunnels',
+    version: HELPER_VERSION, // what the helper says it is (the checks set another, to see how the tab reacts)
     log: () => {},
     onExit: () => {},
     ...options,
@@ -176,7 +191,7 @@ export async function startHost(options = {}) {
     const go = async () => {
       if (role === 'admin') await findTunnel();
       if (ws.readyState !== 1) return;
-      send(c, { t: 'hi', you: person, cols: o.cols, rows: o.rows, everyone: gate.everyone, ...(role === 'admin' ? shareInfo() : { sharing: true, url: null, local: false }), people: people(), typing: gate.holder() });
+      send(c, { t: 'hi', v: o.version, you: person, cols: o.cols, rows: o.rows, everyone: gate.everyone, ...(role === 'admin' ? shareInfo() : { sharing: true, url: null, local: false }), people: people(), typing: gate.holder() });
       send(c, { t: 'screen', ...screen.full() });
       sendPeople();
     };
@@ -390,9 +405,12 @@ function parseArgs(argv) {
   return opts;
 }
 
-const HELP = `InFrame terminal helper
+/** How the person typed it: through npm inside this repository, or as the packaged command. */
+const usage = () => (process.env.npm_lifecycle_event === 'terminal' ? 'npm run terminal --' : 'inframe-terminal');
 
-  npm run terminal [options] [program [arguments]]
+const help = () => `InFrame terminal helper
+
+  ${usage()} [options] [program [arguments]]
 
   program         what to run and share; a shell when left out (for example: claude, codex)
   --cols N        width of the shared terminal in characters (64)
@@ -402,17 +420,24 @@ const HELP = `InFrame terminal helper
   --public URL    the address people outside this computer use (otherwise a running ngrok is found by itself)
   --lan           let other computers on your network reach the guest port (Meet needs a secure link: use a tunnel instead)
   --allow-origin  another page address allowed to be the host's tab (repeatable)
-  --cwd DIR       the folder the program starts in`;
+  --cwd DIR       the folder the program starts in (the folder you ran this from, when left out)`;
 
-async function main() {
+export async function main() {
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(err.message + '\n\n' + HELP);
+    console.error(err.message + '\n\n' + help());
     process.exit(2);
   }
-  if (opts.help) return console.log(HELP);
+  if (opts.help) return console.log(help());
+  opts.cwd = opts.cwd ?? invokedFrom();
+  try {
+    if (!statSync(opts.cwd).isDirectory()) throw new Error('not a folder');
+  } catch {
+    console.error(`That folder does not exist: ${opts.cwd}`);
+    process.exit(2);
+  }
   const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
   let host;
   try {
@@ -421,7 +446,8 @@ async function main() {
     console.error(`Could not start: ${err.code === 'EADDRINUSE' ? `a port is already in use (is the helper already running?). ${err.message}` : err.message}`);
     process.exit(1);
   }
-  console.log(`InFrame terminal helper is running ${[opts.command ?? process.env.SHELL ?? 'a shell', ...(opts.args ?? [])].join(' ')}\n`);
+  console.log(`InFrame terminal helper is running ${[opts.command ?? defaultShell(), ...(opts.args ?? [])].join(' ')}`);
+  console.log(`Folder: ${opts.cwd}\n`);
   console.log('  1. In Google Meet, open InFrame, then Terminal, then "Share your terminal".');
   console.log(`  2. To let people on other computers join, run this in another terminal first:  ngrok http ${host.guestPort}`);
   console.log('  3. Press Ctrl+C here to end everything.\n');
@@ -433,5 +459,3 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

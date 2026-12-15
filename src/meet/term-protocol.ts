@@ -31,9 +31,33 @@ export interface Person {
   role: Role;
 }
 
+/**
+ * The helper's version. It names the package the site serves (inframe-terminal-<version>.tgz), which is also what the Terminal tab
+ * tells the host to run, so a host who runs the command again gets the helper this page was built for. Change it whenever the
+ * helper or the messages above change in a way an older copy would not understand. The helper says its version in `hi`.
+ */
+export const HELPER_VERSION = '0.1.0';
+
+/** The file name of the helper package on the site. */
+export const helperFile = (version: string = HELPER_VERSION): string => `inframe-terminal-${version}.tgz`;
+
+/**
+ * The one command that starts the helper on any computer with Node.js, from the folder to share: `npx` fetches the small package
+ * from this site (`base` is the site's address, as the bookmark gives it). Null when the page does not know its site.
+ */
+export function helperCommand(base: string): string | null {
+  if (!base) return null;
+  try {
+    const dir = base.endsWith('/') ? base : `${base}/`;
+    return `npx ${new URL(helperFile(), dir).href}`;
+  } catch {
+    return null;
+  }
+}
+
 /** From the helper to a page. */
 export type ServerMessage =
-  | { t: 'hi'; you: Person; cols: number; rows: number; everyone: boolean; sharing: boolean; url: string | null; local: boolean; people: Person[]; typing: number | null }
+  | { t: 'hi'; v?: string; you: Person; cols: number; rows: number; everyone: boolean; sharing: boolean; url: string | null; local: boolean; people: Person[]; typing: number | null }
   | { t: 'screen'; rows: Row[]; cur: Cursor; modes: Modes }
   | { t: 'rows'; rows: [number, Row][]; cur: Cursor; modes: Modes }
   | { t: 'mode'; everyone: boolean }
