@@ -84,7 +84,22 @@ try {
   await page.goto(`${SITE}/`);
   const h1 = await page.textContent('h1').catch(() => '');
   const link = await page.getAttribute('#bookmarklet', 'href').catch(() => '');
-  check(`page: the site's address opens the page (no 404 at the root), named ${BRAND.name}, with the bookmark to drag`, h1 === BRAND.name && /^javascript:/.test(link ?? '') && (await page.textContent('#bookmarklet')) === BRAND.name, h1);
+  const onDev = /\/dev$/.test(SITE); // the published dev site is the same page in a dev/ folder, and names itself "InFrame dev"
+  const pageName = onDev ? `${BRAND.name} dev` : BRAND.name;
+  check(`page: the site's address opens the page (no 404 at the root), named ${pageName}, with the bookmark to drag`, h1 === pageName && /^javascript:/.test(link ?? '') && (await page.textContent('#bookmarklet')) === pageName, h1);
+  {
+    // the same page served from a dev/ folder (for the test, the same files under a dev/ address)
+    const dev = onDev ? page : await pageCtx.newPage();
+    if (!onDev) {
+      await dev.route('**/dev/**', async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace('/dev/', '/') }) }));
+      await dev.goto(`${SITE}/dev/`);
+    }
+    const devLink = decodeURIComponent((await dev.getAttribute('#bookmarklet', 'href')) ?? '');
+    const note = await dev.evaluate(() => { const n = document.querySelector('.dev-note'); return n ? { text: n.textContent, stable: n.querySelector('a')?.href } : null; });
+    check('page: a dev/ address is named InFrame dev (the heading and the bookmark), its bookmark loads meet.js from that folder, and a note says it is the dev version and links to the stable site', (await dev.textContent('h1')) === `${BRAND.name} dev` && (await dev.textContent('#bookmarklet')) === `${BRAND.name} dev` && devLink.includes(dev.url()) && !!note && /dev version/.test(note.text) && /reload the tab/.test(note.text) && note.stable === new URL('../', dev.url()).href, JSON.stringify({ url: dev.url(), note }));
+    if (!onDev) check('page: the stable address has no dev note, and its heading and bookmark are just the name', (await page.locator('.dev-note').count()) === 0 && h1 === BRAND.name);
+    if (!onDev) await dev.close();
+  }
   check('page: it explains Meet, the two modes, the keys and the hands', /Present in a Google Meet call/.test(await page.textContent('main')) && /Specific part/.test(await page.textContent('main')) && /two fingers/.test(await page.textContent('main')));
   check('page: no errors', pageErrors.length === 0, pageErrors.join(' | '));
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'page.png'), fullPage: true });

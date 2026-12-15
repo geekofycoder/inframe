@@ -11,18 +11,22 @@ export function renderInstructions(root: HTMLElement): void {
   const siteUrl = here.href;
   const href = bookmarkletHref(siteUrl);
   const name = BRAND.name;
+  // the dev site is this same page served from a dev/ folder: it names itself and its bookmark apart from the stable site's
+  const isDev = /\/dev\/(index\.html)?$/.test(here.pathname);
+  const label = isDev ? `${name} dev` : name;
 
   root.innerHTML = `
     <main class="shell">
       <header class="top">
-        <h1>${name}</h1>
+        <h1>${label}</h1>
         <p>${BRAND.tagline} Open a PowerPoint or Excel file in Google Meet, and its slides appear on a card beside you in your own camera video, so everyone in the call sees you and the slide together. Show whole slides, or snapshots of just the part you are talking about. Move the card with your hand. The file and the video stay in your browser; nothing is uploaded.</p>
       </header>
 
       <section class="block">
         <h2>Add it to your bookmarks</h2>
         <p>Drag this button to your bookmarks bar.</p>
-        <p><a id="bookmarklet" class="btn primary" href="#">${name}</a></p>
+        <p><a id="bookmarklet" class="btn primary" href="#">${label}</a></p>
+        ${isDev ? `<p class="note dev-note">This is the dev version: it has features still being tried, such as the Terminal tab. The <a href="../">stable version</a> has its own bookmark. If ${name} is already open in your Meet tab, reload the tab before you click this bookmark: a second click only brings back the copy that is running.</p>` : ''}
         <p class="muted">If you cannot drag it, copy the code and paste it as the address of a new bookmark.</p>
         <p class="note">Had the Hand globe bookmark? ${name} replaces it (the globe was removed). Delete the old bookmark and drag this one.</p>
         <div class="row">
@@ -115,7 +119,7 @@ export function renderInstructions(root: HTMLElement): void {
       await navigator.clipboard.writeText(href);
       copied.textContent = 'Copied. Paste it as the address of a new bookmark.';
     } catch {
-      copied.textContent = `Could not copy. Right-click the ${name} button and choose "Copy link address".`;
+      copied.textContent = `Could not copy. Right-click the ${label} button and choose "Copy link address".`;
     }
   });
 }
