@@ -42,7 +42,7 @@ On any other site the bookmark only says that it works in Google Meet.
 
 ### Text and pictures
 
-The panel has four tabs, and opens on the first: **Text**, **Screen**, **Picture** and **Slides**. The main card shows slides, a picture or a shared window, whatever you last
+The panel has five tabs, and opens on the first: **Text**, **Screen**, **Picture**, **Slides** and **Terminal** (the Terminal tab is its own thing, below). The main card shows slides, a picture or a shared window, whatever you last
 pressed **Show in my video** for; it keeps its place. **Text** is its own card, alone or beside the slide or picture; a tab's name
 turns blue while what it holds is in your video (so up to two tabs).
 
@@ -69,6 +69,50 @@ turns blue while what it holds is in your video (so up to two tabs).
   something private): pasted into a tab that is in the video, the card leaves the video until you press Show again. Typing in
   the box changes the video as you type. Nothing pasted is saved: × or a reload clears it. Pastes outside the panel (Meet's chat) are left
   alone.
+
+### Terminal: work in one terminal together
+
+The **Terminal** tab shares one terminal (a shell, or a program such as Claude Code, Codex or Pi) with the people on the call, who see
+its screen live. It is not a picture of a window (that is the Screen tab): they can type in it too, when you allow it.
+
+- **Host**: in a terminal on your own computer, in the folder you want to share, run the command the **Terminal** tab shows (it has a
+  **Copy command** button). It looks like `npx https://geekofycoder.github.io/inframe/inframe-terminal-0.1.0.tgz`; add a program after it
+  (for example `claude`) to share that instead of a shell. That is the **helper**: it runs the program in one real terminal, starting in
+  the folder you ran it from (`--cwd DIR` chooses another), and keeps its screen. It needs Node.js and nothing else: no copy of this
+  repository and no `npm install`; npm fetches the 85 KB package from this site, and one library (the terminal itself) the first
+  time. Without a program it shares your shell, or PowerShell on Windows. Inside this repository, `npm run terminal` does the same.
+  Then in Meet open **Terminal** and press **Share your terminal**: the panel widens and shows the program's screen, and you can type in it. **Copy
+  link** puts the session link on your clipboard (a long secret: whoever has it can watch, so send it only to people on the call).
+- **Let others type** (a switch, off at first): **off**, only you can type and everyone else watches; **on**, anyone can, **one person
+  at a time** (whoever types first has the keyboard until they have paused for two seconds, so two people never mix their letters on one
+  line; your own typing always takes it back). Turning it off takes the keyboard from a guest at once. It turns itself off if your
+  tab goes away. **Stop sharing** ends every guest's session and kills the link; the program keeps running, and **Share link** gives a
+  new one. To end everything (the program too), press **Ctrl+C in the terminal window where you ran the helper command**: guests are told
+  "The host closed the session." and the link stops working. (Ctrl+C on the shared screen in Meet goes to the program, not to the helper.)
+- **Guest**: copy the link, open **Terminal**, paste it, give a name and press **Join a session**. Nothing to install. The badge
+  says **Viewing only** or **You can type**; a line under the screen says who is typing. Names are made different from each other, and
+  nobody can be called "Host". Tab goes to the program: **Ctrl+Shift+M** leaves the terminal with the keyboard. ⌘C copies a selection,
+  and Ctrl+C is the program's; a paste (⌘V, Ctrl+V or Ctrl+Shift+V) goes into the terminal.
+- **Other computers**: the link works on the host's computer only until a tunnel is put in front of the guest port. Run `ngrok http 7681`
+  in another terminal, then press Share (the helper finds the tunnel by itself and makes a `wss://` link; Meet allows only secure
+  links to other computers). Never tunnel the host's own port (7682). `--public <url>` sets the address by hand.
+- **Updating**: the command carries the helper's version, so running it again gets the helper this page was built for. If the helper
+  you have running is another version, the host's tab says so and what to do.
+- **How it is kept safe**: the helper decides who may type for every key, so a changed page gets nowhere; the host door answers only this
+  computer and only a page on meet.google.com; the guest door is shut until you share, and opens only for the secret link; links are
+  new each time you share; pastes cannot end their own wrapper early; guests are rate limited. Anyone who can type runs commands as you,
+  so share a throwaway folder or container with no secrets in it, and keep the switch off while an agent asks to run something. The
+  command runs a small program from this site on your computer, with your permissions: it is one readable file (`scripts/build-helper.mjs`
+  builds it from `terminal/`), and its one outside library comes from npm.
+- **Not tried**: a real Meet call (does Chrome ask to let the page reach your computer?), a host on Windows or Linux, and any Node
+  other than 26 (the package says 20 or newer, which is a guess from what it uses). `npm run test:helper` runs the real route (npx, a
+  cold cache, an empty folder) against a copy served from this computer.
+- **Not built**: scrolling back through earlier output (guests see the screen, as a full-screen program draws it), the mouse, an
+  input method for Chinese, Japanese or Korean, resizing the terminal (`--cols` and `--rows` set it), a link that works without
+  a tunnel for people outside your network, and a way to give the keyboard to one named guest.
+- **Not known until tried on a real call**: whether Chrome asks the Meet page for permission to reach `127.0.0.1` (its "local network
+  access" prompt: the host's tab connects there), and how the link behaves through a real ngrok tunnel (ngrok's free plan may show a
+  warning page).
 
 ### Presentation mode
 
@@ -162,11 +206,13 @@ there; in the sent video the card is on the other side, and its writing reads th
 ```
 npm install
 npm run dev            # http://localhost:5173/  (and /dev/slides.html draws every slide of a file, for checking rendering)
-npm run build          # the page, then meet.js
-npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble
+npm run build          # the page, then meet.js, then the helper package (dist/inframe-terminal-<version>.tgz, which the site serves)
+npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble, the laser, the shared terminal and its helper package
 npm run test:browser   # Chrome with a test camera: the page, and the whole tool on a stand-in for Meet
 npm run test:live      # the same against the published site
 npm run sample         # rebuild the two samples (Python with XlsxWriter, python-pptx and Pillow; the built files are committed)
+npm run terminal       # the terminal helper for the Terminal tab, from this repository (npm run terminal -- claude shares that program)
+npm run test:helper    # the helper the way a host runs it: npx from a web address, in an empty folder, with a cold npm cache (needs the network)
 npm run serve          # serve the built site from this computer, with a bookmark for it, to try a change on a real Meet call before publishing
 npm run deploy         # build, then publish dist/ to GitHub Pages
 ```
@@ -186,7 +232,7 @@ before using the other bookmark: a second click only brings back the copy that i
 
 ## What was tested
 
-`npm test`: the bubble dragged anywhere (it moves by what the mouse moved, adds up, stops at the video's edge with all of it inside, stays inside when the size grows, a corner snaps it back, and it is drawn where it was put); the laser pointer (off at first and nothing drawn even with a hand in view; on, with no hand, a dot at the middle that stays a few seconds and then goes; the dot on the hand as it opens, closes and curls its fingers; a still hand giving a still dot; the tracker going quiet for most of a second, or the hand out of view, leaving it where it was; two hands, the one that had it keeping it; off or leaving Presentation taking it away; reduced motion; the dot on your fingertip in the picture Meet shows you and on the other side of the slide for everyone else; how far it trails at 30 and at 10 tracker readings a second; what is drawn, its size and colour); the presenter bubble (where it sits in each corner and size, the box inside the camera picture at any zoom, moving in and out, nothing stretched on the way, following a face: easing, a wobble ignored, a lost face holding the box, the edge, the zoom staying yours); the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
+`npm test`: the shared terminal (the key mapping, the typing rule in a real helper with a real program and real connections: guests only while the host allows it, one at a time, never able to become the host or pass as them, the old link dead once sharing stops, a late joiner getting the whole screen, a hidden cursor and bracketed paste reaching the page), the bubble dragged anywhere (it moves by what the mouse moved, adds up, stops at the video's edge with all of it inside, stays inside when the size grows, a corner snaps it back, and it is drawn where it was put); the laser pointer (off at first and nothing drawn even with a hand in view; on, with no hand, a dot at the middle that stays a few seconds and then goes; the dot on the hand as it opens, closes and curls its fingers; a still hand giving a still dot; the tracker going quiet for most of a second, or the hand out of view, leaving it where it was; two hands, the one that had it keeping it; off or leaving Presentation taking it away; reduced motion; the dot on your fingertip in the picture Meet shows you and on the other side of the slide for everyone else; how far it trails at 30 and at 10 tracker readings a second; what is drawn, its size and colour); the presenter bubble (where it sits in each corner and size, the box inside the camera picture at any zoom, moving in and out, nothing stretched on the way, following a face: easing, a wobble ignored, a lost face holding the box, the edge, the zoom staying yours); the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
 flickers and a third of a second without the pose, letting go when the fingers drop), both hands pinched resizing it (bigger, smaller, at 10
 readings a second, a small wobble ignored), and that the removed gestures (two-hand open, one-hand resize, swipe) do nothing; the bookmark's text (valid, small enough, Meet loader, a note elsewhere, no
 `eval` or `innerHTML`); reading Excel (formats and colours, theme tints, widths, the sample end to end, charts with and without saved
@@ -200,8 +246,8 @@ build; that `meet.js` has nothing Meet's rules refuse; and on the Meet stand-in:
 position after a reload), the camera stand-in and MediaPipe on the page's thread, the sample deck in the sent video (its shape, the
 right way round), the keys only with the panel focused (→ ← ↑ ↓ P + 0), the slide's small picture (no chart buttons), zooming, a snapshot drawn in the picker and
 presented at once (its part and its shape in the video; also when the card was hidden), another saved for later, stepping through them, Escape, deleting, the two
-modes, the snapshots remembered after a reload, closing with × (the slide leaves the video, the panel goes, the video keeps
-running), presentation mode (the panel's five tabs and every row fitting its width, also with the text a third bigger; the panel not scrolling sideways or being pushed out with the camera off or on, the minimise button and the panel going see-through when the pointer is off it; the folds (shut at first, a title opens and shuts one, remembered, one setting across the tabs, the order of the Show button, What others see, the folds and the file, shutting one leaves the picture where it was); the bubble dragged on What others see (a press on the window or on the corner of the circle's square moves nothing, it lands where the mouse let go, stops at the video's edge, no corner lit, a corner button snaps it back, it can be picked up again from there); the Laser pointer button: off at first, no Flip button, a dot at the middle, "Laser on" in the header, Lock hidden while it is on, the dot following an open hand, a fist and two fingers (the hands move no card), drawn where the fingertip is in the sent frame, waiting when the hand leaves and then fading, a hand coming back, off giving Lock back, leaving Presentation turning it off, nothing in Normal; the window fitted to the whole video with dark bars and no card, you in a circle at the bottom right, a rounded square, the size slider, the four corners, the box dragged and zoomed on the camera copy, the real face model loading and running on the page, a scripted face pulling the box, following turned off by the mouse and the model let go, nothing shown meaning no bubble, back to Normal with the card as it was), the card's shape (Landscape, Portrait, Square, and back), the handles on the preview and the corners of the thumbnail box, the tab order, sharing a window (a stand-in for Chrome's picker, including Share something else with the picker held open: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
+modes, the snapshots remembered after a reload, the Terminal tab (a real helper, the host's page and a second page as the guest: share, join by link, view only, typing allowed and refused, stop sharing, the old link dead, keys never reaching Meet's own listeners, a paste into the terminal and not the Text tab), closing with × (the slide leaves the video, the panel goes, the video keeps
+running), presentation mode (the panel's six tabs and every row fitting its width, also with the text a third bigger; the panel not scrolling sideways or being pushed out with the camera off or on, the minimise button and the panel going see-through when the pointer is off it; the folds (shut at first, a title opens and shuts one, remembered, one setting across the tabs, the order of the Show button, What others see, the folds and the file, shutting one leaves the picture where it was); the bubble dragged on What others see (a press on the window or on the corner of the circle's square moves nothing, it lands where the mouse let go, stops at the video's edge, no corner lit, a corner button snaps it back, it can be picked up again from there); the Laser pointer button: off at first, no Flip button, a dot at the middle, "Laser on" in the header, Lock hidden while it is on, the dot following an open hand, a fist and two fingers (the hands move no card), drawn where the fingertip is in the sent frame, waiting when the hand leaves and then fading, a hand coming back, off giving Lock back, leaving Presentation turning it off, nothing in Normal; the window fitted to the whole video with dark bars and no card, you in a circle at the bottom right, a rounded square, the size slider, the four corners, the box dragged and zoomed on the camera copy, the real face model loading and running on the page, a scripted face pulling the box, following turned off by the mouse and the model let go, nothing shown meaning no bubble, back to Normal with the card as it was), the card's shape (Landscape, Portrait, Square, and back), the handles on the preview and the corners of the thumbnail box, the tab order, sharing a window (a stand-in for Chrome's picker, including Share something else with the picker held open: cancel, share, the card's shape and colours the right way round, zoom, Chrome's Stop sharing, ending it from the panel, × letting go), the text card beside a slide (both in the video; bottom-centre at first; two fingers on it move only it; Lock; Top/Bottom; a drag on the preview; a paste into its box goes in at the cursor), the Text and Picture tabs (typing only types and Meet's page hears no keys; nothing shown until Show; the text's size
 sets its height; a bigger size and another font change the video; a long text shrinks to fit; real keyboard pastes of words, of a picture, and of
 both at once (words win); a paste into the tab in the video takes the card out until Show; the picture the right way round; zoom; moved by two fingers; a dropped picture; an SVG refused; a paste outside
 the panel left alone; nothing pasted in the browser's storage after ×), and the bookmark opening it afresh, 20 times (past the 16 graphics contexts Chrome allows; none is dropped), Lock my gestures (the hands then do nothing), the two-hand resize, the two-finger move (and that a swipe and a pinch change nothing), dragging and
@@ -217,7 +263,7 @@ screens, other browsers.
 - `index.html`, `src/page.ts`, `src/instructions-page.ts`, `src/style.css`: the site's page
 - `src/brand.ts`: the name, in one place
 - `src/bookmarklet.ts`: the bookmark (the Meet loader)
-- `src/meet/`: `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` and `face-model.ts` (MediaPipe's hand and face models on the page's thread, loaded by `vision.ts`), `presenter.ts` (the presentation-mode bubble),
+- `terminal/`: the helper for the Terminal tab (`host.mjs` the program, `gate.mjs` who may type, `screen.mjs` the screen kept as coloured lines, `cli.mjs` the command line), and `scripts/build-helper.mjs` (bundles it into the package the site serves); `src/meet/`: `terminal-panel.ts`, `term-client.ts`, `term-keys.ts` and `term-protocol.ts` (the tab and what it says to the helper), `main.ts` (the tool in Meet), `camera.ts` (wrapping the camera), `hand-model.ts` and `face-model.ts` (MediaPipe's hand and face models on the page's thread, loaded by `vision.ts`), `presenter.ts` (the presentation-mode bubble),
   `deck.ts` (slides, modes, snapshots, the card), `deck-gestures.ts` (the two-finger move), `panel.ts`, `deck-panel.ts` and `presenter-panel.ts` (the panel,
   the snapshot picker and the You tab)
 - `src/sheet/`: reading and drawing: `open.ts` (which kind), `zip.ts`, `pptx.ts` (PowerPoint), `read.ts` and `chart.ts` (Excel, and
