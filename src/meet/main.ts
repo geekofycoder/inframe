@@ -276,7 +276,6 @@ import { loadVision } from './vision.ts';
     };
 
     const panel: Panel = createPanel({
-      siteBase: base,
       openFile: (file) => {
         file.arrayBuffer().then(
           (b) => deck.open(new Uint8Array(b), file.name),

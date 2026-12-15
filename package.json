@@ -6,26 +6,20 @@
   "description": "Present PowerPoint and Excel slides inside your own Google Meet video, beside you; move them with your hand.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts && node scripts/build-helper.mjs",
+    "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts && node scripts/check-presenter.mts && node scripts/check-laser.mts && node scripts/check-terminal.mts && node scripts/check-helper-package.mts",
+    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts && node scripts/check-presenter.mts && node scripts/check-laser.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "test:live": "SITE_URL=https://geekofycoder.github.io/inframe node scripts/browser-check.mjs",
-    "test:helper": "node scripts/check-helper-npx.mjs",
     "serve": "node scripts/serve-local.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "sample": "python3 scripts/build-sample-dashboard.py && python3 scripts/build-sample-deck.py",
-    "terminal": "node terminal/cli.mjs"
+    "sample": "python3 scripts/build-sample-dashboard.py && python3 scripts/build-sample-deck.py"
   },
   "devDependencies": {
-    "@lydell/node-pty": "1.1.0",
-    "@xterm/headless": "6.0.0",
     "playwright-core": "1.65.2",
-    "rolldown": "1.2.19",
     "typescript": "5.9.3",
-    "vite": "8.3.8",
-    "ws": "8.23.2"
+    "vite": "8.3.8"
   },
   "dependencies": {
     "fflate": "0.8.3",
