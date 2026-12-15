@@ -171,6 +171,19 @@ npm run serve          # serve the built site from this computer, with a bookmar
 npm run deploy         # build, then publish dist/ to GitHub Pages
 ```
 
+## Stable and dev versions
+
+Two sites are published from this repository, both from its `gh-pages` branch:
+
+- **Stable**, built from `main`: https://geekofycoder.github.io/inframe/
+- **Dev**, built from `dev`: https://geekofycoder.github.io/inframe/dev/ (features still being tried before they reach stable)
+
+Each site has its own bookmark: drag it from that site's page (the dev page names its bookmark "InFrame dev"). `npm run deploy` publishes the
+branch you are on (`main` to the stable site, `dev` to the dev site), replaces only that site and leaves the other as it is; from any other
+branch it refuses. `dev` is built on top of `main`: a fix made on `main` reaches it with `git merge main`, and a dev feature that is ready
+reaches stable with `git merge dev` (a fast-forward while `main` has nothing new). If InFrame is already open in a Meet tab, reload the tab
+before using the other bookmark: a second click only brings back the copy that is running.
+
 ## What was tested
 
 `npm test`: the bubble dragged anywhere (it moves by what the mouse moved, adds up, stops at the video's edge with all of it inside, stays inside when the size grows, a corner snaps it back, and it is drawn where it was put); the laser pointer (off at first and nothing drawn even with a hand in view; on, with no hand, a dot at the middle that stays a few seconds and then goes; the dot on the hand as it opens, closes and curls its fingers; a still hand giving a still dot; the tracker going quiet for most of a second, or the hand out of view, leaving it where it was; two hands, the one that had it keeping it; off or leaving Presentation taking it away; reduced motion; the dot on your fingertip in the picture Meet shows you and on the other side of the slide for everyone else; how far it trails at 30 and at 10 tracker readings a second; what is drawn, its size and colour); the presenter bubble (where it sits in each corner and size, the box inside the camera picture at any zoom, moving in and out, nothing stretched on the way, following a face: easing, a wobble ignored, a lost face holding the box, the edge, the zoom staying yours); the pose reading at six angles; the two-finger move (as far as the hand moves, at 15, 10 and 8 readings a second, through
