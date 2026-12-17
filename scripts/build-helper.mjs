@@ -21,16 +21,17 @@ export const NODE_RANGE = '>=20';
 const README = `# inframe-terminal
 
 The helper for the Terminal tab of ${BRAND.name} (${BRAND.repo}): it runs one program in a real terminal on your computer and
-sends its screen to the people on your Google Meet call.
+sends its screen to your InFrame tab, which puts it on a card in your Google Meet video.
 
-Run it from the folder you want to share, with the command the Terminal tab shows:
+Run it from the folder you want to show, with the command the Terminal tab shows:
 
     npx <address from the tab> [program]
 
-\`program\` is what to share (for example \`claude\`); a shell when left out. It starts in the folder you ran it from (\`--cwd DIR\`
-chooses another). Then press "Share your terminal" in the tab. Needs Node.js ${NODE_RANGE.replace('>=', '')} or newer.
+\`program\` is what to show (for example \`claude\`); a shell when left out. It starts in the folder you ran it from (\`--cwd DIR\`
+chooses another). Then press "Show in my video" in the tab, and type there: this window only shows messages, and Ctrl+C in it ends
+everything. Needs Node.js ${NODE_RANGE.replace('>=', '')} or newer.
 
-Everyone who can type runs commands as you: share a throwaway folder, and keep secrets out of its environment.
+Whatever the program shows goes into your video once you press Show: keep secrets out of its folder and environment.
 `;
 
 /** Bundles the helper and packs it into outDir. Resolves to the path of the .tgz. */
@@ -54,7 +55,7 @@ export async function buildHelper(outDir) {
     const manifest = {
       name: 'inframe-terminal',
       version: HELPER_VERSION,
-      description: `Share one terminal with the people on your Google Meet call: the helper for ${BRAND.name}'s Terminal tab.`,
+      description: `Put a terminal in your Google Meet video: the helper for ${BRAND.name}'s Terminal tab.`,
       type: 'module',
       bin: { 'inframe-terminal': 'bin/inframe-terminal.mjs' },
       files: ['bin'],

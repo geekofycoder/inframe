@@ -3,7 +3,7 @@
 // is drawn on a card beside the person (deck.ts) before the frame goes on to Meet. Everyone in the call sees it, because it is
 // part of the video. Files are read in this browser; nothing is uploaded.
 //
-// The main card shows slides, a pasted picture (clip.ts, paste-panel.ts) or a shared window (screen.ts): one at a time, the one last shown. Pasted or typed
+// The main card shows slides, a pasted picture (clip.ts, paste-panel.ts), a shared window (screen.ts) or the terminal (terminal-card.ts): one at a time, the one last shown. Pasted or typed
 // text is its own card (text-card.ts), with its own words and place, alone or beside the main card.
 // In presentation mode (presenter.ts) what the main card shows fills the video and the person moves into a small circle or rounded
 // square in a corner, as an online tutor does; the bubble can follow the face (face-model.ts).
@@ -308,6 +308,10 @@ import { loadVision } from './vision.ts';
         deck.hideIf('screen');
       },
       toggleScreen: () => deck.toggle('screen'),
+      terminalFeed: (state) => deck.terminal.feed(state),
+      terminalShow: () => deck.showSource('terminal'),
+      terminalToggle: () => deck.toggle('terminal'),
+      terminalHide: () => deck.hideIf('terminal'),
       screenZoomTo: (z, at) => deck.screenZoomTo(z, at),
       screenZoomBy: (f, at) => deck.screenZoomBy(f, at),
       screenCentreOn: (x, y) => deck.screenCentreOn(x, y),
@@ -442,6 +446,7 @@ import { loadVision } from './vision.ts';
             const c = text.info();
             return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
+          terminal: d.terminal,
           screen: { state: d.screen.state, asking: d.screen.asking, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };

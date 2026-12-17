@@ -8,29 +8,49 @@ const { Terminal } = xterm;
 
 const rgb = (n) => '#' + n.toString(16).padStart(6, '0');
 
-/** One line of the screen as runs of cells that look the same. */
+/** Plain keyboard characters only: the one kind of text whose width in the page's font is the same as in the terminal's grid. */
+const plain = (ch) => ch.length === 1 && ch >= ' ' && ch <= '~';
+
+/**
+ * One line of the screen as runs of cells that look the same: [text, fg, bg, flags, column it starts in, cells it covers].
+ * The column is what lets a page draw each run exactly where the terminal has it. Anything that is not plain keyboard text (box
+ * lines, symbols, emoji, accented letters, wide characters) is a run of its own, one character, because the page's font may draw
+ * it a different width and the text after it would drift out of line.
+ */
 export function encodeLine(line, cols, scratch) {
   const runs = [];
   let run = null;
   for (let x = 0; x < cols; x++) {
     const cell = line.getCell(x, scratch);
     if (!cell) break;
-    if (cell.getWidth() === 0) continue; // the second half of a wide character
+    const width = cell.getWidth();
+    if (width === 0) continue; // the second half of a wide character
     const ch = cell.getChars() || ' ';
     const fg = cell.isFgDefault() ? null : cell.isFgRGB() ? rgb(cell.getFgColor()) : cell.getFgColor();
     const bg = cell.isBgDefault() ? null : cell.isBgRGB() ? rgb(cell.getBgColor()) : cell.getBgColor();
     const flags =
       (cell.isBold() ? FLAG.bold : 0) | (cell.isDim() ? FLAG.dim : 0) | (cell.isItalic() ? FLAG.italic : 0) | (cell.isUnderline() ? FLAG.underline : 0) |
       (cell.isInverse() ? FLAG.inverse : 0) | (cell.isStrikethrough() ? FLAG.strike : 0) | (cell.isInvisible() ? FLAG.hidden : 0);
-    if (run && run[1] === fg && run[2] === bg && run[3] === flags) run[0] += ch;
-    else runs.push((run = [ch, fg, bg, flags]));
+    const ascii = plain(ch) && width === 1;
+    if (run && run.ascii && ascii && run[1] === fg && run[2] === bg && run[3] === flags) {
+      run[0] += ch;
+      run[5] += 1;
+    } else {
+      run = [ch, fg, bg, flags, x, width];
+      Object.defineProperty(run, 'ascii', { value: ascii, enumerable: false, writable: true }); // not sent: it only guides the next cell
+      runs.push(run);
+    }
   }
   // spaces after the last word cost nothing to leave out, unless they show (a background, an underline or an inverse block)
   while (runs.length) {
     const last = runs[runs.length - 1];
     if (last[2] !== null || last[3] & (FLAG.underline | FLAG.inverse | FLAG.strike)) break;
-    last[0] = last[0].trimEnd();
-    if (last[0]) break;
+    const trimmed = last[0].trimEnd();
+    if (trimmed) {
+      if (last.ascii) last[5] = trimmed.length;
+      last[0] = trimmed;
+      break;
+    }
     runs.pop();
   }
   return runs;

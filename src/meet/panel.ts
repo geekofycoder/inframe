@@ -24,6 +24,7 @@ import type { PresenterInfo } from './presenter.ts';
 import { createScreenSection } from './screen-panel.ts';
 import type { ScreenActions } from './screen-panel.ts';
 import { createTerminalSection } from './terminal-panel.ts';
+import type { TerminalActions } from './terminal-panel.ts';
 import type { PasteActions, TextCardActions } from './paste-panel.ts';
 import type { TextCardInfo } from './text-card.ts';
 import { looksLikePicture } from './clip.ts';
@@ -49,7 +50,7 @@ export interface TextActions extends TextCardActions {
   resizeShown(factor: number): void;
 }
 
-export interface PanelActions extends DeckActions, PasteActions, ScreenActions {
+export interface PanelActions extends DeckActions, PasteActions, ScreenActions, TerminalActions {
   /** The address of the site this script came from (the bookmark's data-base); the Terminal tab names the helper package on it. */
   siteBase: string;
   /** The × in the title bar. */
@@ -141,7 +142,7 @@ export function createPanel(actions: PanelActions): Panel {
   const text = createTextSection(actions.text);
   const picture = createPictureSection(actions);
   const screen = createScreenSection(actions);
-  const terminal = createTerminalSection(actions.siteBase);
+  const terminal = createTerminalSection(actions, actions.siteBase);
   const you = createPresenterSection(actions.presenter);
   const laserRow = createLaserRow(actions.presenter);
   const modeSwitch = createModeSwitch((presentation) => {
@@ -152,7 +153,7 @@ export function createPanel(actions: PanelActions): Panel {
   // ---- the tabs: what the controls below are for (not what is in the video: that is whatever was last shown)
   const tabList = el('div', 'tabs');
   tabList.setAttribute('role', 'tablist');
-  type Tab = Source | 'text' | 'you' | 'terminal';
+  type Tab = Source | 'text' | 'you';
   const tabs = new Map<Tab, { button: HTMLButtonElement; section: HTMLElement; folds: HTMLElement }>();
   let tab: Tab = 'text';
   let stackReady = false; // the stack of folds is made below
@@ -173,8 +174,8 @@ export function createPanel(actions: PanelActions): Panel {
     }
     if (stackReady) {
       card.dataset.tab = t; // the Terminal tab makes the panel wider (CSS)
-      hint.hidden = !hintOn || t === 'terminal';
-      previewBlock.hidden = t === 'terminal' || !(deckNow?.visible || textNow?.visible); // "What others see" has nothing to say about a terminal
+      hint.hidden = !hintOn;
+      previewBlock.hidden = !(deckNow?.visible || textNow?.visible);
     }
     syncStack();
   }
@@ -225,7 +226,7 @@ export function createPanel(actions: PanelActions): Panel {
   let deckNow: DeckInfo | null = null;
   let presenterNow: PresenterInfo | null = null;
   let textNow: TextCardInfo | null = null;
-  let hintOn = false; // the panel has a hint to show (not shown on the Terminal tab: a terminal does not need the camera)
+  let hintOn = false; // the panel has a hint to show
   const overCard = (e: PointerEvent | WheelEvent): 'text' | 'deck' | 'bubble' | null => {
     const b = preview.getBoundingClientRect();
     const hit = (c: { x: number; y: number; w: number; h: number } | null, f: { w: number; h: number } | null): boolean => {
@@ -611,10 +612,10 @@ export function createPanel(actions: PanelActions): Panel {
       lock.setAttribute('aria-pressed', String(info.locked));
       lock.classList.toggle('on', info.locked);
       lock.hidden = (!anyVisible && !info.locked) || (info.presenter.on && info.laser.on); // only while something is in the video (the panel stays short); with the laser on the hands are the laser, nothing to lock
-      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : k === 'terminal' ? terminal.live() : k === 'you' ? info.presenter.on && info.deck.visible : info.deck.visible && info.deck.shown === k);
+      for (const [k, { button }] of tabs) button.classList.toggle('live', k === 'text' ? info.text.visible : k === 'you' ? info.presenter.on && info.deck.visible : info.deck.visible && info.deck.shown === k);
       deckNow = info.deck;
       textNow = info.text;
-      previewBlock.hidden = !anyVisible || tab === 'terminal';
+      previewBlock.hidden = !anyVisible;
       syncStack();
       preview.title = !anyVisible
         ? ''
@@ -628,7 +629,7 @@ export function createPanel(actions: PanelActions): Panel {
       statusText.textContent = info.status;
       statusText.hidden = !info.status;
       hintOn = !!info.hint;
-      hint.hidden = !hintOn || tab === 'terminal';
+      hint.hidden = !hintOn;
       hint.textContent = info.hint;
     },
   };
@@ -802,23 +803,16 @@ const CSS = `
   .foot summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .help { display: grid; gap: 8px; margin: 10px 0 0; padding-left: 14px; }
 
-  /* the Terminal tab: a terminal needs its columns, so the panel is wider while it is open */
-  .panel[data-tab="terminal"] { width: min(520px, calc(100vw - 32px)); }
+  /* the Terminal tab: a terminal needs its columns, so the panel is wider while it is open, and shorter than the window so that Meet's own control bar (Leave call and the rest) stays clear */
+  .panel[data-tab="terminal"] { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 128px); }
   .term, .term-live { display: grid; gap: 10px; }
-  .term-or { margin: 2px 0 0; display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12px; }
-  .term-or::before, .term-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-  .term-input { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--raise); color: var(--ink); font: inherit; font-size: 13px; }
-  .term-input::placeholder { color: var(--ink-3); }
   .term-cmd { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .term-cmd-text { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--raise); color: var(--ink); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; overflow-wrap: anywhere; user-select: all; }
   .term-cmd .small { flex: none; }
   .term-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .term-spacer { flex: 1; }
-  .term-bar .small[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }
-  .term-badge { padding: 3px 9px; border-radius: 999px; background: var(--raise); color: var(--ink-2); font-size: 12px; font-weight: 500; }
-  .term-badge.on { background: var(--accent-soft); color: var(--accent); }
+  .term-bar .main { flex: 1 1 auto; min-width: 0; }
+  .term-spacer { display: none; }
   .term-screen { position: relative; padding: 8px; border-radius: 8px; background: #0e0f11; box-shadow: 0 0 0 1px var(--line); overflow: hidden; cursor: text; }
-  .term-screen.readonly { cursor: default; }
   .term-grid { position: relative; font: var(--fs, 11px)/var(--lh, 14px) ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; color: #e8eaed; font-variant-ligatures: none; }
   .term-row { height: var(--lh, 14px); white-space: pre; overflow: hidden; }
   .term-cursor { position: absolute; left: 0; top: 0; box-shadow: inset 0 0 0 1px var(--accent); pointer-events: none; }

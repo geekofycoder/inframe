@@ -1,7 +1,7 @@
 // Runs the helper the way a host does: one `npx <address of the package>` in an empty folder, with an npm cache that has never seen it.
 // The package is built here and served from a throwaway web server on this computer (the real site serves the same file), so what is
 // proved is the whole route: npx fetching it from a web address, npm fetching the pseudo-terminal library with the right prebuilt
-// binary for this computer, the program starting in the folder the command was typed in, and a host and a guest being served.
+// binary for this computer, the program starting in the folder the command was typed in, and your InFrame tab being served.
 // It needs the network (for the pseudo-terminal library), which is why it is not part of `npm test`. Run it with:
 //   npm run test:helper
 import { spawn } from 'node:child_process';
@@ -51,7 +51,7 @@ let server = null;
 let child = null;
 try {
   const tgz = await buildHelper(join(tmp, 'site'));
-  const [web, admin, guest] = [await freePort(), await freePort(), await freePort()];
+  const [web, admin] = [await freePort(), await freePort()];
   server = http.createServer((req, res) => {
     if (req.url === `/${helperFile()}`) {
       res.writeHead(200, { 'content-type': 'application/gzip' });
@@ -68,7 +68,7 @@ try {
   delete env.INIT_CWD;
   delete env.npm_lifecycle_event;
   const started = Date.now();
-  child = spawn('npx', ['--yes', `http://127.0.0.1:${web}/${helperFile()}`, '--admin-port', String(admin), '--guest-port', String(guest), '/bin/sh', '-c', 'echo shared-ok; basename "$PWD"; sleep 120'], { cwd: where, env, detached: true });
+  child = spawn('npx', ['--yes', `http://127.0.0.1:${web}/${helperFile()}`, '--admin-port', String(admin), '/bin/sh', '-c', 'echo shown-ok; basename "$PWD"; read word; echo got-$word; sleep 120'], { cwd: where, env, detached: true });
   let output = '';
   child.stdout.on('data', (d) => (output += d));
   child.stderr.on('data', (d) => (output += d));
@@ -83,14 +83,9 @@ try {
   check('npx: one command from an empty folder fetches the package and the helper starts', host !== null, host ? `${((Date.now() - started) / 1000).toFixed(1)} s from a cold cache` : output.trim().slice(0, 300));
   if (host) {
     check('npx: the host is told its version, the one the page expects', (await until(() => host.state.status === 'live', 8000)) && host.state.helper === HELPER_VERSION && !helperStale(host.state));
-    check('npx: the program runs in the folder the command was typed in', await until(() => host.text().includes('shared-ok') && host.text().includes('myproject'), 8000), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
-    host.ws.send(JSON.stringify({ t: 'share', on: true }));
-    check('npx: sharing gives a secret link', await until(() => host.state.sharing && /\/s\/[A-Za-z0-9_-]{30,}$/.test(host.state.url ?? ''), 8000));
-    const ann = connect((host.state.url ?? '').replace(/^ws:\/\/127\.0\.0\.1:\d+/, `ws://127.0.0.1:${guest}`));
-    await ann.opened;
-    ann.ws.send(JSON.stringify({ t: 'join', name: 'Ann' }));
-    check('npx: a guest joins by the link and sees the same screen', await until(() => ann.state.status === 'live' && ann.state.you?.role === 'guest' && ann.text().includes('shared-ok'), 8000));
-    ann.ws.close();
+    check('npx: the program runs in the folder the command was typed in', await until(() => host.text().includes('shown-ok') && host.text().includes('myproject'), 8000), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
+    host.ws.send(JSON.stringify({ t: 'key', d: 'typed\r' }));
+    check('npx: what you type in the tab reaches the program, and its answer comes back', await until(() => host.text().includes('got-typed'), 8000), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
     host.ws.close();
   }
 } finally {

@@ -25,11 +25,13 @@ import { clampCenter, mirroredBox, paintCard, paintSource, roundRect } from './c
 import { clampRect, clampShape, fitRect, reshape, zoomOf, zoomRect } from './shape.ts';
 import { ScreenShare } from './screen.ts';
 import type { ScreenInfo } from './screen.ts';
+import { TerminalCard } from './terminal-card.ts';
+import type { TerminalInfo } from './terminal-card.ts';
 
 export type Place = 'left' | 'centre' | 'right';
 export type Mode = 'entire' | 'specific';
-/** What the card shows: the open file's slides, the pasted picture, or a shared window. */
-export type Source = 'slides' | 'picture' | 'screen';
+/** What the card shows: the open file's slides, the pasted picture, a shared window, or the terminal. */
+export type Source = 'slides' | 'picture' | 'screen' | 'terminal';
 
 export interface PictureInfo {
   state: 'empty' | 'reading' | 'ready' | 'error';
@@ -98,6 +100,7 @@ export interface DeckInfo {
   shown: Source;
   pic: PictureInfo;
   screen: ScreenInfo;
+  terminal: TerminalInfo;
 }
 
 interface Rendered {
@@ -161,6 +164,8 @@ export class Deck {
   private picName = '';
   private picGen = 0;
   readonly screen: ScreenShare;
+  /** The terminal on the card: the Terminal tab feeds it its screen. */
+  readonly terminal = new TerminalCard();
   private alpha = 0;
   private last = 0;
   private reduce: boolean;
@@ -304,6 +309,7 @@ export class Deck {
     this.picGen++;
     this.picState = 'empty';
     this.screen.stop();
+    this.terminal.feed(null);
     this.onChange = () => {};
   }
 
@@ -346,6 +352,7 @@ export class Deck {
   private hasContent(source: Source): boolean {
     if (source === 'picture') return !!this.pic;
     if (source === 'screen') return this.screen.ready();
+    if (source === 'terminal') return this.terminal.ready();
     return this.state === 'ready' && this.slides.length > 0;
   }
 
@@ -760,6 +767,7 @@ export class Deck {
       shown: this.source,
       pic: this.pictureInfo(),
       screen: this.screen.info(),
+      terminal: this.terminal.info(),
     };
   }
 
@@ -811,7 +819,7 @@ export class Deck {
     this.frameSize = { w: width, h: height };
 
     let levels: Level[] = [];
-    let video: HTMLVideoElement | null = null;
+    let video: CanvasImageSource | null = null;
     let crop: Rect;
     let label: string | null = null;
     const wantSize = this.size;
@@ -833,6 +841,16 @@ export class Deck {
       s.crop = ease(s.crop, s.target);
       crop = s.crop;
       video = s.source;
+    } else if (this.source === 'terminal') {
+      const t = this.terminal;
+      const picture = t.source;
+      if (!picture) {
+        this.lastCard = null;
+        if (this.visible) this.hide(); // the terminal is gone (the program ended, the helper stopped): never leave a frozen screen in the video
+        return false;
+      }
+      video = picture;
+      crop = { x: 0, y: 0, w: t.width, h: t.height };
     } else {
       const p = this.pic;
       if (!p) return false;

@@ -3,18 +3,17 @@
 // `TermClient` adds the socket. Erasable TypeScript only: the checks load this file with `node`, and nothing here touches the page
 // until `connect` is called.
 
-import { HELPER_VERSION } from './term-protocol.ts';
-import type { ClientMessage, Cursor, Modes, Person, Role, Row, ServerMessage } from './term-protocol.ts';
+import { DEFAULT_COLS, DEFAULT_ROWS, HELPER_VERSION } from './term-protocol.ts';
+import type { ClientMessage, Cursor, Modes, Row, ServerMessage } from './term-protocol.ts';
 
 export type TermStatus = 'idle' | 'connecting' | 'live' | 'ended';
 
 export interface TermState {
   status: TermStatus;
-  /** Why it is not live (could not connect, the session ended, the host stopped sharing). */
+  /** Why it is not live (could not connect, the session ended). */
   message: string;
   /** True when it never got as far as showing the screen. */
   failed: boolean;
-  you: Person | null;
   /** The version the helper said it is (empty from a helper too old to say). */
   helper: string;
   cols: number;
@@ -22,13 +21,8 @@ export interface TermState {
   lines: Row[];
   cur: Cursor;
   modes: Modes;
-  everyone: boolean;
-  sharing: boolean;
-  url: string | null;
-  local: boolean;
-  people: Person[];
-  /** The id of whoever is typing just now. */
-  typing: number | null;
+  /** The helper has sent the whole screen at least once: there is something to show. */
+  seen: boolean;
 }
 
 export function newState(): TermState {
@@ -36,19 +30,13 @@ export function newState(): TermState {
     status: 'idle',
     message: '',
     failed: false,
-    you: null,
     helper: '',
-    cols: 64,
-    rows: 24,
+    cols: DEFAULT_COLS,
+    rows: DEFAULT_ROWS,
     lines: [],
     cur: { x: 0, y: 0, visible: false },
     modes: { appCursor: false, paste: false },
-    everyone: false,
-    sharing: false,
-    url: null,
-    local: false,
-    people: [],
-    typing: null,
+    seen: false,
   };
 }
 
@@ -68,59 +56,30 @@ export function applyMessage(s: TermState, m: ServerMessage): Change {
     case 'hi':
       s.status = 'live';
       s.message = '';
-      s.you = m.you;
       s.helper = m.v ?? '';
       s.cols = m.cols;
       s.rows = m.rows;
-      s.everyone = m.everyone;
-      s.sharing = m.sharing;
-      s.url = m.url;
-      s.local = m.local;
-      s.people = m.people;
-      s.typing = m.typing;
       s.lines = fit([], m.rows);
+      s.seen = false;
       return { rows: 'all', state: true };
     case 'screen':
       s.lines = fit(m.rows, s.rows);
       s.cur = m.cur;
       s.modes = m.modes;
-      return { rows: 'all', state: false };
+      s.seen = true;
+      return { rows: 'all', state: true };
     case 'rows':
       for (const [y, row] of m.rows) if (y >= 0 && y < s.rows) s.lines[y] = row;
       s.cur = m.cur;
       s.modes = m.modes;
       return { rows: m.rows.map(([y]) => y), state: false };
-    case 'mode':
-      s.everyone = m.everyone;
-      return { rows: null, state: true };
-    case 'people':
-      s.people = m.people;
-      return { rows: null, state: true };
-    case 'typing':
-      s.typing = m.id;
-      return { rows: null, state: true };
-    case 'share':
-      s.sharing = m.sharing;
-      s.url = m.url;
-      s.local = m.local;
-      return { rows: null, state: true };
     case 'end':
       s.status = 'ended';
       s.message = m.reason;
       return { rows: null, state: true };
+    default:
+      return { rows: null, state: false }; // a message from another version of the helper (it may say more than this page knows)
   }
-}
-
-/** Can this person's keys reach the program right now? (The helper decides; this is what the tab shows and sends by.) */
-export function mayType(s: TermState): boolean {
-  return s.status === 'live' && (s.you?.role === 'admin' || s.everyone);
-}
-
-/** The name of whoever is typing, or null. */
-export function typistName(s: TermState): string | null {
-  if (s.typing === null) return null;
-  const p = s.people.find((x) => x.id === s.typing);
-  return p ? (p.id === s.you?.id ? 'You' : p.name) : null;
 }
 
 export class TermClient {
@@ -134,7 +93,7 @@ export class TermClient {
   }
 
   /** Opens the connection. `failText` is what to say when it cannot be opened. */
-  connect(url: string, name: string, failText: string): void {
+  connect(url: string, failText: string): void {
     this.close();
     this.state = newState();
     this.state.status = 'connecting';
@@ -150,9 +109,6 @@ export class TermClient {
     this.timer = window.setTimeout(() => {
       if (this.ws === ws && this.state.status === 'connecting') this.finish(failText, true);
     }, 7000);
-    ws.onopen = () => {
-      if (this.ws === ws) this.send({ t: 'join', name });
-    };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
       let m: ServerMessage;
@@ -169,7 +125,7 @@ export class TermClient {
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.state.status === 'ended') return this.onChange({ rows: null, state: true }); // the helper said why
-      this.finish(this.state.status === 'live' ? 'The connection was lost.' : failText, this.state.status !== 'live');
+      this.finish(this.state.status === 'live' ? 'The connection to the helper was lost.' : failText, this.state.status !== 'live');
     };
   }
 
@@ -191,20 +147,14 @@ export class TermClient {
   private send(m: ClientMessage): void {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
   }
-  /** Keys typed on the tab. They are sent only while the tab believes they count; the helper decides again. */
+  /** Keys typed on the tab. */
   key(d: string): void {
-    if (mayType(this.state)) this.send({ t: 'key', d });
+    if (this.state.status === 'live') this.send({ t: 'key', d });
   }
   paste(d: string): void {
-    if (mayType(this.state)) this.send({ t: 'paste', d });
+    if (this.state.status === 'live') this.send({ t: 'paste', d });
   }
-  setEveryone(on: boolean): void {
-    this.send({ t: 'mode', everyone: on });
-  }
-  share(on: boolean): void {
-    this.send({ t: 'share', on });
-  }
-  /** Leaves (or, for the host, closes this tab's link: the helper keeps running). */
+  /** Closes this tab's connection (the helper keeps running). */
   close(): void {
     window.clearTimeout(this.timer);
     const ws = this.ws;

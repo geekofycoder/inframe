@@ -211,7 +211,7 @@ try {
   const hintOnTerminal = await camHint();
   await clickText('Text');
   const hintOnText = await camHint();
-  check('camera off: the camera warning is not shown on the Terminal tab (a terminal does not need the camera), and is on the other tabs', hintOnTerminal === false && hintOnText === true, JSON.stringify({ hintOnTerminal, hintOnText }));
+  check('camera off: the camera warning is on the Terminal tab too (the terminal goes into the camera\'s video), as on the other tabs', hintOnTerminal === true && hintOnText === true, JSON.stringify({ hintOnTerminal, hintOnText }));
   await clickText('You');
   // see-through while presenting: it shows what is behind it until you reach for it
   await p.evaluate(() => document.activeElement?.blur?.());
@@ -889,42 +889,60 @@ try {
   await clickText('Show in my video');
   check('screen: back on Slides, the slide shows again', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG));
 
-  // ---- the Terminal tab: share your terminal, join a session. A real helper (terminal/host.mjs) runs a real program; a second page is the guest
+  // ---- the Terminal tab: a terminal in your video. A real helper (terminal/host.mjs) runs a real program; the tab connects to it and puts its screen on the card.
+  // The program draws a red block and a blue block side by side (so the video can be checked for the right way round), and a green block once something is typed.
   const { startHost } = await import(new URL('../terminal/host.mjs', import.meta.url).href);
   const helperEvents = [];
-  helper = await startHost({ command: '/bin/sh', args: ['-c', 'printf "\\033[1;32mgreen\\033[0m plain\\r\\n"; exec cat'], cols: 48, rows: 14, adminPort: 0, guestPort: 0, localOrigins: true, holdMs: 400, ngrokApi: 'http://127.0.0.1:1/', log: (m) => helperEvents.push(m) });
+  const blocks = "i=0; while [ $i -lt 6 ]; do printf '\\033[48;2;229;57;53m                    \\033[48;2;30;64;175m                    \\033[0m\\r\\n'; i=$((i+1)); done; printf '\\033[1;32mgreen\\033[0m plain\\r\\n'; read word; printf '\\033[48;2;0;160;0m                    \\033[0m\\r\\n'; exec cat";
+  helper = await startHost({ command: '/bin/sh', args: ['-c', blocks], cols: 48, rows: 14, adminPort: 0, localOrigins: true, log: (m) => helperEvents.push(m) });
   const HELPER_KEY = `${BRAND.id}:terminal:helper`;
+  const termColours = { red: [229, 57, 53], blue: [30, 64, 175], green: [0, 160, 0] };
   const termText = (s) => s((r) => [...r.querySelectorAll('.term-row')].map((x) => x.textContent).join('\n'));
   const termNote = (s) => s((r) => r.querySelector('.term-note')?.textContent ?? '');
-  const termBadge = (s) => s((r) => r.querySelector('.term-badge')?.textContent ?? '');
   const panelWidth = () => sr((r) => r.querySelector('.panel').getBoundingClientRect().width);
   const termLive = (pg) => waitFor(pg, (id) => document.getElementById(id)?.shadowRoot.querySelector('.term-screen')?.offsetParent !== null, PANEL, 10000);
+  const useHelper = (port) => p.evaluate(([k, v]) => localStorage.setItem(k, `ws://127.0.0.1:${v}/admin`), [HELPER_KEY, port]);
+  const inVideo = (on, ms = 8000) => waitFor(p, ([k, want]) => (window[k]?.().deck.shown === 'terminal' && window[k]().deck.visible && !!window[k]().deck.card) === want, [DEBUG, on], ms);
+  const termButton = (text) => p.locator(`#${PANEL} .term-live button`, { hasText: text });
   await clickText('Terminal');
   await p.waitForTimeout(200);
-  check('terminal: the Terminal tab offers to share your terminal or join a session, and the panel is wider (a terminal needs its columns)', (await sr((r) => ['Share your terminal', 'Join a session'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null)))) && (await panelWidth()) > 480, String(await panelWidth()));
-  check('terminal: "What others see" is not shown on it (it says nothing about a terminal)', await sr((r) => [...r.querySelectorAll('.fold-head')].every((h) => h.textContent.trim() !== 'What others see' || h.offsetParent === null)));
+  check('terminal: the Terminal tab offers to show a terminal in your video (not to share or join), and the panel is wider (a terminal needs its columns)', (await sr((r) => [...r.querySelectorAll('.term-start button')].some((b) => b.textContent === 'Show in my video' && b.offsetParent !== null) && ![...r.querySelectorAll('button')].some((b) => /Share your terminal|Join a session|Let others type|Copy link/.test(b.textContent)))) && (await panelWidth()) > 480, String(await panelWidth()));
+  check('terminal: the start screen says everything on the terminal goes into the video and any recording', await sr((r) => /video, and into any recording/.test(r.querySelector('.term-start')?.textContent ?? '')));
   const expectedCommand = `npx ${SITE}/${helperFile()}`;
   check('terminal: the start screen names the one command that starts the helper, with a Copy command button', await sr((r, want) => { const code = r.querySelector('.term-cmd-text'); const b = [...r.querySelectorAll('.term-cmd button')].find((x) => x.textContent.trim() === 'Copy command'); return !!code && code.offsetParent !== null && code.textContent === want && !!b && b.offsetParent !== null; }, expectedCommand));
   check('terminal: the helper package that command names is on the site (a real gzip file)', await (async () => { for (let go = 0; go < 4; go++) { try { const r = await fetch(`${SITE}/${helperFile()}`); const bytes = new Uint8Array(await r.arrayBuffer()); return r.ok && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes.length > 10000; } catch { await new Promise((done) => setTimeout(done, 1500)); } } return false; })());
   check('terminal: Copy command puts exactly that command on the clipboard, and says so', await (async () => { await p.locator(`#${PANEL} .term-cmd button`, { hasText: 'Copy command' }).click(); await p.waitForTimeout(200); const clip = await p.evaluate(() => navigator.clipboard.readText()); const label = await sr((r) => r.querySelector('.term-cmd button').textContent.trim()); return clip === expectedCommand && label === 'Copied'; })());
+  const slidesWereOn = (await dbg()).visible && (await dbg()).shown === 'slides';
   await p.evaluate((k) => localStorage.setItem(k, 'ws://127.0.0.1:1/admin'), HELPER_KEY);
-  await clickText('Share your terminal');
-  check('terminal: with no helper running, Share says to start the helper with the command below, and stays on the start screen', await waitFor(p, (id) => /Could not reach the helper[\s\S]*command below the button/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null)));
-  await p.evaluate(([k, port]) => localStorage.setItem(k, `ws://127.0.0.1:${port}/admin`), [HELPER_KEY, helper.adminPort]);
-  await clickText('Share your terminal');
-  check('terminal: with the helper running, Share shows the program\'s screen, with its colours', (await termLive(p)) && (await waitFor(p, (id) => /green plain/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await sr((r) => { const sp = r.querySelector('.term-row span'); return sp?.textContent === 'green' && getComputedStyle(sp).color === 'rgb(13, 188, 121)' && Number(getComputedStyle(sp).fontWeight) >= 600; })));
-  check('terminal: the host sees "Let others type" (off), "Copy link" and "Stop sharing", and that nobody has joined', await waitFor(p, (id) => { const r = document.getElementById(id).shadowRoot; const sw = r.querySelector('.term-bar [role="switch"]'); return sw && sw.getAttribute('aria-checked') === 'false' && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Copy link' && b.offsetParent !== null) && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Stop sharing' && b.offsetParent !== null) && /Nobody has joined/.test(r.querySelector('.term-note').textContent); }, PANEL, 6000));
-  check('terminal: a link that works on this computer only says so', await sr((r) => /this computer only/.test(r.querySelector('.term-warn')?.textContent ?? '') && r.querySelector('.term-warn').offsetParent !== null));
-  check('terminal: the host is told how to end it all: Ctrl+C in the terminal where the helper runs, and that Stop sharing leaves the program running', await sr((r) => { const e = r.querySelector('.term-end'); return !!e && e.offsetParent !== null && /Ctrl\+C in the terminal window where you ran the helper command/.test(e.textContent) && /Stop sharing only removes the guests/.test(e.textContent); }));
+  await clickText('Show in my video');
+  check('terminal: with no helper running, Show says to start the helper with the command below, stays on the start screen, and puts nothing in the video', await waitFor(p, (id) => /Could not reach the helper[\s\S]*command below the button/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null)) && (await dbg()).shown !== 'terminal');
+  await useHelper(helper.adminPort);
+  await clickText('Show in my video');
+  check('terminal: with the helper running, Show connects and puts the terminal on the card, in place of the slide', (await termLive(p)) && (await inVideo(true)) && (await dbg()).shown === 'terminal', JSON.stringify((await dbg()).card));
+  check('terminal: the tab shows the program\'s screen to type into, with its colours', (await waitFor(p, (id) => /green plain/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await sr((r) => { const sp = [...r.querySelectorAll('.term-row span')].find((x) => x.textContent === 'green'); return !!sp && getComputedStyle(sp).color === 'rgb(13, 188, 121)' && Number(getComputedStyle(sp).fontWeight) >= 600; })));
+  await p.waitForTimeout(900);
+  const termCard = (await dbg()).card;
+  const tr1 = await region(termCard, termColours);
+  check('terminal: it is in the sent video the right way round (the red block on the left of the blue one), in the terminal\'s own shape', tr1.red.n > 1000 && tr1.blue.n > 1000 && tr1.red.x < tr1.blue.x && termCard.w / termCard.h > 1.35 && termCard.w / termCard.h < 1.85 && tr1.green.n < 100, JSON.stringify({ red: tr1.red, blue: tr1.blue, green: tr1.green, shape: (termCard.w / termCard.h).toFixed(3) }));
+  check('terminal: the button now says it can be hidden, and the Terminal tab is picked out as the one in the video', (await sr((r) => [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Hide from my video' && b.getAttribute('aria-pressed') === 'true'))) && (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Terminal');
+  check('terminal: "What others see" is shown on this tab now, as for every card, and the card is in it', await sr((r) => { const h = [...r.querySelectorAll('.fold-head')].find((x) => x.textContent.trim() === 'What others see'); return !!h && h.offsetParent !== null; }) && (await dbg()).frame !== null);
+  check('terminal: the tab warns that everything is in the video and any recording while it is shown', await sr((r) => [...r.querySelectorAll('.term-warn')].some((w) => w.offsetParent !== null && /in your video and in any recording/.test(w.textContent))));
+  check('terminal: the tab says how to end it all (Ctrl+C in the helper\'s window) and that you type here, not there', await sr((r) => { const e = r.querySelector('.term-end'); return !!e && e.offsetParent !== null && /Ctrl\+C in the terminal window where you ran the helper command/.test(e.textContent) && /type here, in this tab/.test(e.textContent); }));
   check('terminal: the helper is the version this page expects, so there is no "out of date" note', await sr((r) => [...r.querySelectorAll('.term-warn')].every((w) => !/expects/.test(w.textContent) || w.offsetParent === null)));
-  await shot('terminal-host');
+  check('terminal: the Size and Place controls are here, like the other cards, and not the Shape row (a terminal keeps its own shape)', await (async () => { await sr((r) => { const h = [...r.querySelectorAll('.fold-head')].find((x) => x.textContent.trim() === 'Size and place'); if (h && h.getAttribute('aria-expanded') !== 'true') h.click(); }); await p.waitForTimeout(150); return sr((r) => { const h = [...r.querySelectorAll('.fold-head')].find((x) => x.textContent.trim() === 'Size and place'); const labels = [...r.querySelectorAll('.term ~ .stack .fold-body, .folds .fold-body')].filter((b) => b.offsetParent !== null).map((b) => b.textContent).join(' '); return !!h && h.offsetParent !== null && /Left/.test(labels) && !/Landscape|Portrait|Square/.test(labels); }); })());
+  await shot('terminal-in-video');
 
-  // the host types
+  // you type in the tab, never in the helper's own window
   await p.evaluate(() => { window.__metKeys = 0; window.addEventListener('keydown', () => window.__metKeys++); window.addEventListener('keypress', () => window.__metKeys++); });
   await p.locator(`#${PANEL} .term-screen`).focus();
+  await p.keyboard.type('go');
+  await p.keyboard.press('Enter');
+  await p.waitForTimeout(1200);
+  const tr2 = await region((await dbg()).card, termColours);
+  check('terminal: what is typed in the tab reaches the program, and its answer (a green block) is in the sent video', tr2.green.n > 500 && tr2.red.x < tr2.blue.x, JSON.stringify({ green: tr2.green, red: tr2.red, blue: tr2.blue }));
   await p.keyboard.type('typed by the host');
   await p.keyboard.press('Enter');
-  check('terminal: the host types and the program shows it, and a line sent with Enter comes back (typed and echoed)', await waitFor(p, (id) => ([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join('\n').match(/typed by the host/g) ?? []).length >= 2, PANEL, 5000));
+  check('terminal: a line sent with Enter comes back, typed and echoed', await waitFor(p, (id) => ([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join('\n').match(/typed by the host/g) ?? []).length >= 2, PANEL, 5000));
   check('terminal: what is typed on it never reaches Meet\'s own key listeners', (await p.evaluate(() => window.__metKeys)) === 0);
   const textBoxBefore = await sr((r) => r.querySelector('.text-box').value); // the Text tab was used earlier in this run
   await p.evaluate(() => navigator.clipboard.writeText('pasted from the clipboard'));
@@ -933,72 +951,63 @@ try {
   await p.keyboard.press('Tab');
   check('terminal: Tab goes to the program, not to the next button (and Ctrl+Shift+M leaves the terminal)', (await sr((r) => r.activeElement === r.querySelector('.term-screen'))) && (await (async () => { await p.keyboard.press('Control+Shift+M'); return sr((r) => r.activeElement !== r.querySelector('.term-screen')); })()));
 
-  // the guest
-  const joinLink = await (async () => { await p.locator(`#${PANEL} .term-bar button`, { hasText: 'Copy link' }).click(); await p.waitForTimeout(200); return p.evaluate(() => navigator.clipboard.readText()); })();
-  check('terminal: "Copy link" puts a long secret link on the clipboard', /^ws:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9_-]{30,}$/.test(joinLink));
-  const gctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
-  const g = await gctx.newPage();
-  g.on('pageerror', (e) => problems.push(`guest pageerror: ${e.message}`));
-  g.on('console', (m) => { const t = m.text(); if (/TrustedScript|TrustedHTML|requires 'Trusted|Refused to|Content Security Policy/.test(t) || t.includes(`[${BRAND.name}]`)) problems.push(`guest ${m.type()}: ${t}`); });
-  await g.goto(MEET);
-  await g.evaluate(code);
-  await waitFor(g, (id) => !!document.getElementById(id), PANEL);
-  const gsr = (fn, arg) => g.evaluate(([id, src, a]) => new Function('root', 'arg', `return (${src})(root, arg)`)(document.getElementById(id)?.shadowRoot, a), [PANEL, fn.toString(), arg]);
-  const gclick = (t) => g.locator(`#${PANEL} button`, { hasText: new RegExp(`^${t}$`) }).first().click();
-  await gclick('Terminal');
-  await g.locator(`#${PANEL} .term-input`).nth(0).fill('not a link at all');
-  await gclick('Join a session');
-  check('terminal: a link that is not a session link is refused, with the reason', await waitFor(g, (id) => /not a session link|does not look like/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 3000));
-  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink.slice(0, -4) + 'abcd');
-  await gclick('Join a session');
-  check('terminal: a link with the wrong code cannot join, and says so', await waitFor(g, (id) => /Could not join/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000));
-  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink);
-  await g.locator(`#${PANEL} .term-input`).nth(1).fill('Ann');
-  await gclick('Join a session');
-  check('terminal: a guest pastes the link, gives a name and joins: the same screen, "Viewing only"', (await termLive(g)) && (await waitFor(g, (id) => /typed by the host/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await termBadge(gsr)) === 'Viewing only');
-  check('terminal: a guest is not shown the host\'s instruction for ending the session', await gsr((r) => { const e = r.querySelector('.term-end'); return !e || e.offsetParent === null; }));
-  check('terminal: the host sees who has joined', await waitFor(p, (id) => /1 here: Ann/.test(document.getElementById(id).shadowRoot.querySelector('.term-note').textContent), PANEL, 5000), await termNote(sr));
-  const hostBefore = await termText(sr);
-  await g.locator(`#${PANEL} .term-screen`).focus();
-  await g.keyboard.type('GUESTKEYS');
-  await p.waitForTimeout(400);
-  check('terminal: a guest typing while the host has not allowed it changes nothing, and is told why', (await termText(sr)) === hostBefore && /not allowed typing/.test(await termNote(gsr)));
-  await p.locator(`#${PANEL} [role="switch"]`).click();
-  check('terminal: "Let others type" is on for the host, and the guest\'s badge changes to "You can type"', (await waitFor(p, (id) => document.getElementById(id).shadowRoot.querySelector('.term-bar [role="switch"]').getAttribute('aria-checked') === 'true', PANEL, 4000)) && (await waitFor(g, (id) => /You can type/.test(document.getElementById(id).shadowRoot.querySelector('.term-badge').textContent), PANEL, 4000)));
-  await p.waitForTimeout(500); // the host's own turn at the keyboard ends
-  await g.locator(`#${PANEL} .term-screen`).focus();
-  await g.keyboard.type('Annwrote');
-  check('terminal: the guest types and the host sees it on their screen, and who is typing', (await waitFor(p, (id) => /Annwrote/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)) && (await waitFor(p, (id) => /Ann is typing/.test(document.getElementById(id).shadowRoot.querySelector('.term-note').textContent), PANEL, 3000)));
-  await shot('terminal-allowed');
-  if (SHOTS) await g.screenshot({ path: join(SHOTS, 'terminal-guest.png') });
-  await p.waitForTimeout(600);
-  await p.locator(`#${PANEL} [role="switch"]`).click();
-  check('terminal: turned off, the guest is back to "Viewing only" at once', await waitFor(g, (id) => /Viewing only/.test(document.getElementById(id).shadowRoot.querySelector('.term-badge').textContent), PANEL, 4000));
-  const afterOff = await termText(sr);
-  await g.locator(`#${PANEL} .term-screen`).focus();
-  await g.keyboard.type('AFTEROFF');
-  await p.waitForTimeout(400);
-  check('terminal: and what the guest types then goes nowhere', (await termText(sr)) === afterOff);
-  await p.locator(`#${PANEL} .term-bar button`, { hasText: 'Stop sharing' }).click();
-  check('terminal: "Stop sharing" ends the guest\'s session, with the reason, and offers Close', await waitFor(g, (id) => { const r = document.getElementById(id).shadowRoot; return /stopped sharing/.test(r.querySelector('.term-note').textContent) && [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Close' && b.offsetParent !== null); }, PANEL, 5000));
-  check('terminal: the host can share again: a Share link button comes up', await waitFor(p, (id) => [...document.getElementById(id).shadowRoot.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Share link' && b.offsetParent !== null), PANEL, 4000));
-  await gclick('Close');
-  check('terminal: Close takes the guest back to the start screen, with Share and Join', await gsr((r) => r.querySelector('.term-start').offsetParent !== null));
-  await g.locator(`#${PANEL} .term-input`).nth(0).fill(joinLink);
-  await gclick('Join a session');
-  check('terminal: the old link does not open any more', await waitFor(g, (id) => /Could not join/.test(document.getElementById(id).shadowRoot.querySelector('.term > .hint')?.textContent ?? ''), PANEL, 12000));
-  // a helper of another version: the host's tab says so, with what to do (the guest's browser becomes a second host, of this one)
-  const oldHelper = await startHost({ command: '/bin/cat', adminPort: 0, guestPort: 0, localOrigins: true, version: '0.0.1', ngrokApi: 'http://127.0.0.1:1/' });
-  await g.evaluate(([k, port]) => localStorage.setItem(k, `ws://127.0.0.1:${port}/admin`), [HELPER_KEY, oldHelper.adminPort]);
-  await gclick('Share your terminal');
-  check('terminal: a helper of another version is said to be out of date, with its version and what to do', await waitFor(g, (id) => [...document.getElementById(id).shadowRoot.querySelectorAll('.term-warn')].some((w) => w.offsetParent !== null && /version 0\.0\.1/.test(w.textContent) && /run the command again/.test(w.textContent)), PANEL, 12000));
+  // hide and show, and the card in presentation mode
+  await termButton('Hide from my video').click();
+  check('terminal: Hide takes the card out of the video and keeps the session (the screen is still there to type into)', (await inVideo(false)) && (await sr((r) => r.querySelector('.term-screen').offsetParent !== null)) && (await sr((r) => [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Show in my video'))));
+  await p.waitForTimeout(800);
+  const termGone = await region(termCard, termColours);
+  check('terminal: ... and it really is gone from the sent video', termGone.red.n < 200 && termGone.blue.n < 200, JSON.stringify({ red: termGone.red, blue: termGone.blue }));
+  await termButton('Show in my video').click();
+  check('terminal: Show puts it back, as it was', (await inVideo(true)) && (await waitFor(p, (k) => window[k]?.().deck.visible, DEBUG)));
+  await clickText('Presentation');
+  await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG, 8000);
+  await waitFor(p, (k) => window[k]?.().presenter.layout > 0.99, DEBUG, 5000);
+  await p.waitForTimeout(800);
+  const termPres = await dbg();
+  const termPresPx = await region(termPres.card, termColours);
+  check('terminal: in presentation mode it fills the video (fitted, whole), the right way round, with you in the bubble', termPres.presenting && termPres.card.h >= termPres.frame.h * 0.97 && termPres.card.w <= termPres.frame.w && termPresPx.red.n > 2000 && termPresPx.blue.n > 2000 && termPresPx.red.x < termPresPx.blue.x && (await debug()).presenter.bubble !== null, JSON.stringify({ card: termPres.card, frame: termPres.frame, red: termPresPx.red.n }));
+  await clickText('Normal');
+  await waitFor(p, (k) => !window[k]?.().presenter.on && !window[k]().deck.presenting, DEBUG, 8000);
+  await clickText('Terminal');
+  await p.waitForTimeout(500);
+  check('terminal: back in Normal mode it is on its card again, still in the video', (await inVideo(true)) && (await dbg()).card.w < 1200 && !(await dbg()).presenting);
+
+  // disconnect, and a helper that is not the version this page expects
+  await termButton('Disconnect').click();
+  check('terminal: Disconnect takes it out of the video and goes back to the start screen (the helper keeps running)', (await inVideo(false)) && (await sr((r) => r.querySelector('.term-start').offsetParent !== null && r.querySelector('.term-live').hidden)) && (await (async () => { for (let i = 0; i < 40; i++) { if (helper.connected === false) return true; await new Promise((r) => setTimeout(r, 100)); } return false; })()));
+  const oldHelper = await startHost({ command: '/bin/cat', adminPort: 0, localOrigins: true, version: '0.0.1' });
+  await useHelper(oldHelper.adminPort);
+  await clickText('Show in my video');
+  check('terminal: a helper of another version is said to be out of date, with its version and what to do', await waitFor(p, (id) => [...document.getElementById(id).shadowRoot.querySelectorAll('.term-warn')].some((w) => w.offsetParent !== null && /version 0\.0\.1/.test(w.textContent) && /expects/.test(w.textContent) && /Ctrl\+C/.test(w.textContent)), PANEL, 8000));
+  check('terminal: ... but it still works (the card is in the video)', await inVideo(true));
   oldHelper.close();
-  await gctx.close();
+  check('terminal: when the helper stops, the card leaves the video at once and the tab says why (a frozen terminal is never left in the call)', (await inVideo(false)) && (await waitFor(p, (id) => /closed the session/.test(document.getElementById(id).shadowRoot.querySelector('.term-note')?.textContent ?? ''), PANEL, 5000)) && (await sr((r) => [...r.querySelectorAll('.term-bar button')].some((b) => b.textContent === 'Close' && b.offsetParent !== null) && ![...r.querySelectorAll('.term-bar button')].some((b) => /video/.test(b.textContent) && b.offsetParent !== null))));
+  await termButton('Close').click();
+  check('terminal: Close goes back to the start screen', await sr((r) => r.querySelector('.term-start').offsetParent !== null));
+
+  // a program that ends by itself
+  const shortHelper = await startHost({ command: '/bin/sh', args: ['-c', 'echo short; sleep 3'], adminPort: 0, localOrigins: true });
+  await useHelper(shortHelper.adminPort);
+  await clickText('Show in my video');
+  check('terminal: a short program is shown in the video while it runs', await inVideo(true));
+  check('terminal: and when the program ends the card leaves the video, with the reason', (await inVideo(false, 12000)) && (await waitFor(p, (id) => /The program ended/.test(document.getElementById(id).shadowRoot.querySelector('.term-note')?.textContent ?? ''), PANEL, 5000)));
+  await termButton('Close').click();
+
+  // back to the real helper, the way a host leaves it: connected, hidden, the slide back in the video
+  await useHelper(helper.adminPort);
+  await clickText('Show in my video');
+  check('terminal: the tab can connect again to the helper that kept running, and the program is still there', (await inVideo(true)) && (await waitFor(p, (id) => /typed by the host/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.term-row')].map((x) => x.textContent).join()), PANEL, 5000)));
+  await termButton('Hide from my video').click();
+  await inVideo(false);
+  helperEvents.length = 0; // the × check below needs a disconnect that happens after this point
   await clickText('Text');
   await p.waitForTimeout(200);
   check('terminal: leaving the tab, the panel is its usual width again', Math.abs((await panelWidth()) - 296) <= 1, String(await panelWidth()));
-  check('terminal: the Terminal tab is picked out while a session is open', await sr((r) => [...r.querySelectorAll('.tab.live')].some((t) => t.textContent === 'Terminal')));
   await clickText('Slides');
+  if (slidesWereOn) {
+    if (!((await dbg()).visible && (await dbg()).shown === 'slides')) await clickText('Show in my video');
+    await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG, 5000);
+  }
 
 
   // ======================================================== presentation mode: the picture fills the video, you in a bubble

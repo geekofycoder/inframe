@@ -1,6 +1,6 @@
 // Offline check of the helper package the site serves (scripts/build-helper.mjs): build it, unpack it as npm would, and run it with
 // nothing beside it but the pseudo-terminal library (the one thing npm fetches for a host). It must then start, run a program in the
-// folder it was started from, and serve a host and a guest over its two doors, which proves it carries everything else inside it.
+// folder it was started from, and serve your InFrame tab over its one door (the screen out, keys in), which proves it carries everything else inside it.
 // HELPER_NODE=/path/to/node runs the helper under another Node than the one running this file (to try the Node range the package names).
 // scripts/check-helper-npx.mjs does the same through npx, from a web address and with a cold npm cache (it needs the network).
 import { execFileSync, spawn } from 'node:child_process';
@@ -104,12 +104,12 @@ try {
   symlinkSync(join(ROOT, 'node_modules', '@lydell'), join(pkgDir, 'node_modules', '@lydell'));
   const where = join(tmp, 'myproject');
   mkdirSync(where);
-  const [admin, guest] = [await freePort(), await freePort()];
+  const admin = await freePort();
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.INIT_CWD;
   delete env.npm_lifecycle_event;
   const NODE = process.env.HELPER_NODE || process.execPath;
-  helper = spawn(NODE, [join(pkgDir, 'bin', 'inframe-terminal.mjs'), '--admin-port', String(admin), '--guest-port', String(guest), '/bin/sh', '-c', 'echo shared-ok; basename "$PWD"; sleep 60'], { cwd: where, env });
+  helper = spawn(NODE, [join(pkgDir, 'bin', 'inframe-terminal.mjs'), '--admin-port', String(admin), '/bin/sh', '-c', 'echo shown-ok; basename "$PWD"; read word; echo got-$word; sleep 60'], { cwd: where, env });
   let output = '';
   helper.stdout?.on('data', (d) => (output += d));
   helper.stderr?.on('data', (d) => (output += d));
@@ -118,14 +118,10 @@ try {
   check(`run: the bundled helper starts under Node ${execFileSync(NODE, ['-p', 'process.versions.node']).toString().trim()} and its host door opens`, host !== null, output.trim().slice(0, 200));
   if (host) {
     check('run: the host is told its version, which is the one the page expects', await until(() => host.state.status === 'live') && host.state.helper === HELPER_VERSION && !helperStale(host.state));
-    check('run: the program runs in a real terminal, in the folder the command was started from', await until(() => host.text().includes('shared-ok') && host.text().includes('myproject')), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
-    host.send({ t: 'share', on: true });
-    check('run: sharing gives a secret link', await until(() => host.state.sharing && /\/s\/[A-Za-z0-9_-]{30,}$/.test(host.state.url ?? '')));
-    const link = host.state.url ?? '';
-    const ann = await connect(link.replace(/^ws:\/\/127\.0\.0\.1:\d+/, `ws://127.0.0.1:${guest}`));
-    if (ann) ann.send({ t: 'join', name: 'Ann' });
-    check('run: a guest joins by that link, sees the same screen, and is not allowed to type yet', ann !== null && (await until(() => ann.state.status === 'live' && ann.state.you?.role === 'guest' && ann.text().includes('shared-ok'))) && ann.state.everyone === false);
-    ann?.ws.close();
+    check('run: the program runs in a real terminal, in the folder the command was started from', await until(() => host.text().includes('shown-ok') && host.text().includes('myproject')), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
+    host.send({ t: 'key', d: 'typed\r' });
+    check('run: what you type in the tab reaches the program, and its answer comes back', await until(() => host.text().includes('got-typed')), JSON.stringify(host.text().split('\n').filter((l) => l.trim())));
+    check('run: the screen says which column each run starts in (so the card can draw it exactly)', host.state.lines.some((row) => row.some((r) => r.length === 6 && r[4] === 0 && r[5] === r[0].length)));
     host.ws.close();
   }
 } finally {
