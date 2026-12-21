@@ -2,6 +2,8 @@
 // pictures however the bytes arrive. The decoding and drawing are checked in the browser suite; the USB side only with a real phone.
 import { AnnexBReader, codecOf, sameBytes } from '../src/meet/phone-h264.ts';
 import type { Picture } from '../src/meet/phone-h264.ts';
+import { HOPELESS_QUEUE, KEY_WAIT_MS, MIN_DRAW_GAP_MS, resyncReason, RESYNC_GAP_MS, shouldDraw } from '../src/meet/phone-pace.ts';
+import { fitSize, LADDER, parseWmSize, phoneWords, recorderArgs, stoppedMessage } from '../src/meet/phone-recorder.ts';
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = ''): void => {
@@ -143,6 +145,64 @@ check('codec: the same parameter set is recognised, and another is not', sameByt
   for (let at = 0; at < stream.length; at += 4096) pics = pics.concat(r.push(stream.slice(at, at + 4096)));
   pics = pics.concat(r.flush());
   check('big picture: a 200 KB key picture in 4 KB pieces comes out whole, quickly', pics.length === 2 && pics[0].data.length === 4 + SPS.length + 4 + PPS.length + 4 + big.length && Date.now() - t < 1500, `${Date.now() - t} ms`);
+}
+
+// ------------------------------------------------------------------ what to ask the phone's recorder for
+{
+  check('screen size: "Physical size" is read, with Windows line ends and extra spaces', JSON.stringify(parseWmSize('Physical size: 1080x2400\r\n')) === '{"w":1080,"h":2400}' && JSON.stringify(parseWmSize('  Physical size:  1440 x 3120  ')) === '{"w":1440,"h":3120}');
+  check('screen size: an "Override size" (the one the person set, the one on screen) wins over the physical one', JSON.stringify(parseWmSize('Physical size: 1080x2400\nOverride size: 720x1600\n')) === '{"w":720,"h":1600}' && JSON.stringify(parseWmSize('Override size: 720x1600\nPhysical size: 1080x2400')) === '{"w":720,"h":1600}');
+  check('screen size: nothing readable (an error, empty, zero) is no size, not a guess', parseWmSize('') === null && parseWmSize('/system/bin/sh: wm: not found') === null && parseWmSize('Physical size: 0x0') === null);
+  const big = fitSize({ w: 1080, h: 2400 }, 1280);
+  check('fit: a tall 1080 x 2400 screen becomes 576 x 1280 (the same shape, the long side at most 1280)', big.w === 576 && big.h === 1280);
+  check('fit: landscape is the same the other way round, and 1440 x 3120 also fits', JSON.stringify(fitSize({ w: 2400, h: 1080 }, 1280)) === '{"w":1280,"h":576}' && fitSize({ w: 1440, h: 3120 }, 1280).h === 1280 && fitSize({ w: 1440, h: 3120 }, 1280).w === 576);
+  check('fit: a screen already small enough keeps its size, rounded down to a multiple of 16', JSON.stringify(fitSize({ w: 720, h: 1280 }, 1280)) === '{"w":720,"h":1280}' && JSON.stringify(fitSize({ w: 1080, h: 1920 }, 2000)) === '{"w":1072,"h":1920}');
+  let ok = true;
+  for (const [w, h] of [[1080, 2400], [1440, 3200], [1220, 2712], [2160, 3840], [800, 1280], [333, 777], [1, 5000]]) for (const long of [1280, 1024, 720]) {
+    const r = fitSize({ w, h }, long);
+    if (r.w % 16 !== 0 || r.h % 16 !== 0 || r.w < 16 || r.h < 16 || Math.max(r.w, r.h) > Math.max(long, 16)) ok = false;
+  }
+  check('fit: for any screen, every side is a multiple of 16, at least 16, and the long side is at most the limit', ok);
+  const a0 = recorderArgs(0, { w: 1080, h: 2400 });
+  const a1 = recorderArgs(1, { w: 1080, h: 2400 });
+  const a2 = recorderArgs(2, { w: 1080, h: 2400 });
+  check('recorder: the first try is 576x1280 at 6 Mbit/s with the three minute limit, writing to the pipe', a0.join(' ') === 'screenrecord --output-format=h264 --bit-rate 6000000 --time-limit 180 --size 576x1280 -');
+  check('recorder: each try after a stop at once is smaller and lighter (1024, then 720 long side)', a1.includes('--size') && a1[a1.indexOf('--size') + 1] === '448x1024' && a1[a1.indexOf('--bit-rate') + 1] === '4000000' && a2[a2.indexOf('--size') + 1] === '320x720' && a2[a2.indexOf('--bit-rate') + 1] === '2500000');
+  check('recorder: after the last step the same settings are used again, and a try below zero is the first', recorderArgs(9, { w: 1080, h: 2400 }).join(' ') === a2.join(' ') && recorderArgs(-3, { w: 1080, h: 2400 }).join(' ') === a0.join(' ') && LADDER.length === 3);
+  check('recorder: when the screen size could not be read no size is given (the recorder picks one), and the pipe is still last', !recorderArgs(0, null).includes('--size') && recorderArgs(0, null).at(-1) === '-');
+  const text = (t: string): Uint8Array => new TextEncoder().encode(t);
+  check('phone\'s words: the error a recorder prints is read, with line ends and runs of spaces tidied', phoneWords(text('ERROR: unable to configure   the encoder\r\n(err=-38)\n')) === 'ERROR: unable to configure the encoder (err=-38)');
+  check('phone\'s words: video, nothing, and a few stray bytes are not words', phoneWords(withSC(SC4, SPS, PPS, IDR)) === '' && phoneWords(new Uint8Array(0)) === '' && phoneWords(bytes(0x30, 0x00, 0x01)) === '' && phoneWords(text('\n\n  ')) === '');
+  check('phone\'s words: a long message is cut at 200 characters', phoneWords(text('x'.repeat(500) + ' abcd')).length === 201 && phoneWords(text('x'.repeat(500))).endsWith('…'));
+  const said = stoppedMessage('ERROR: encoder busy', 'Pixel 8, Android 14');
+  check('message: it names the phone, quotes what the phone said, and says what to do', said.includes('(Pixel 8, Android 14)') && said.includes('“ERROR: encoder busy”') && /Unlock the phone/.test(said) && /Stop sharing/.test(said));
+  check('message: without words or a phone name it is still a sentence, with nothing empty in it', !/\(\)|“”/.test(stoppedMessage('', '')) && /keeps stopping\./.test(stoppedMessage('', '')));
+}
+
+// ------------------------------------------------------------------ keeping up: what is drawn, and when to start again
+{
+  check('draw: a picture with none waiting behind it is always drawn (the newest picture is always the one on screen)', shouldDraw(0, 0) && shouldDraw(0, 3) && shouldDraw(-1, 0));
+  check('draw: with pictures waiting behind it, one is drawn only if the last draw was at least 16 ms ago', !shouldDraw(5, 3) && !shouldDraw(1, 15.9) && shouldDraw(1, 16) && shouldDraw(40, 200) && MIN_DRAW_GAP_MS === 16);
+  // a stall, then 48 pictures come out together: only the first and the last are drawn
+  let drawn = 0;
+  let last = -1000;
+  for (let i = 0; i < 48; i++) if (shouldDraw(47 - i, 0 + (i === 0 ? 1000 : 0))) { drawn++; last = i; }
+  check('draw: after a stall a burst of 48 pictures is drawn as 2 (the first, and the last with none behind it)', drawn === 2 && last === 47, String(drawn));
+  // a 120 a second stream (8.3 ms apart) with one picture waiting each time: drawn at about 60 a second
+  let sinceDraw = 100;
+  let steady = 0;
+  for (let i = 0; i < 120; i++) {
+    sinceDraw += 1000 / 120;
+    if (shouldDraw(1, sinceDraw)) {
+      steady++;
+      sinceDraw = 0;
+    }
+  }
+  check('draw: a steady 120 pictures a second is drawn at about 60 a second (the drawing work is halved, nothing is skipped by the decoder)', steady >= 55 && steady <= 65, String(steady));
+  const at = (o: Partial<{ queued: number; waitingForKeySince: number | null; now: number; lastResync: number }>) => resyncReason({ queued: 0, waitingForKeySince: null, now: 100_000, lastResync: -Infinity, ...o });
+  check('start again: not while all is well, nor with a short queue (even a long one, up to the limit)', at({}) === null && at({ queued: 13 }) === null && at({ queued: HOPELESS_QUEUE }) === null);
+  check('start again: when the decoder is more than a second behind (over 90 pictures waiting), and it says so', /behind/.test(at({ queued: HOPELESS_QUEUE + 1 }) ?? ''));
+  check('start again: when pictures have been skipped for more than 1.5 s waiting for a key picture (not before)', at({ waitingForKeySince: 100_000 - KEY_WAIT_MS }) === null && /key picture/.test(at({ waitingForKeySince: 100_000 - KEY_WAIT_MS - 1 }) ?? '') && at({ waitingForKeySince: null }) === null);
+  check('start again: not twice within 3 s, however bad (so a slow computer is not restarted over and over), and again after that', at({ queued: 500, lastResync: 100_000 - RESYNC_GAP_MS + 1 }) === null && at({ queued: 500, lastResync: 100_000 - RESYNC_GAP_MS }) !== null);
 }
 
 if (failed) {

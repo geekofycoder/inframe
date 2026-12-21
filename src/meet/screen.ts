@@ -35,6 +35,8 @@ export interface ScreenInfo {
   zoom: number;
   /** The live picture, for the panel's small preview; null when nothing is shared. */
   video: HTMLVideoElement | null;
+  /** For a phone: how many pictures have been drawn so far (0 for a window). */
+  phoneFrames: number;
 }
 
 export class ScreenShare {
@@ -259,6 +261,7 @@ export class ScreenShare {
       crop: w ? { ...this.target } : null,
       zoom: w ? zoomOf(this.target, w, this.height) : 1,
       video: this.video,
+      phoneFrames: this.phone?.frames() ?? 0,
     };
   }
 }

@@ -7,15 +7,23 @@
 // The recorder stops by itself after three minutes and sends nothing while the screen does not change, so the loop opens it again
 // when it ends, and a still screen simply keeps its last picture.
 
+import { BRAND } from '../brand.ts';
 import { AnnexBReader, codecOf, sameBytes } from './phone-h264.ts';
 import type { Picture } from './phone-h264.ts';
+import { resyncReason, RESYNC_GAP_MS, shouldDraw } from './phone-pace.ts';
+import { phoneWords, stoppedMessage } from './phone-recorder.ts';
 
 /** What the USB side gives (phone-usb.ts). */
 export interface PhoneLink {
   /** What the phone calls itself, for the panel. */
   name: string;
-  /** Starts the phone's screen recorder and returns the H.264 video it writes. Called again when the recorder stops. */
-  open(): Promise<ReadableStream<Uint8Array>>;
+  /** The phone and its Android version, for the message when the recorder will not start. */
+  info?: string;
+  /**
+   * Starts the phone's screen recorder and returns what it writes (H.264). Called again when the recorder stops. `attempt` is 0 at
+   * first and goes up each time the recorder stopped at once with the one before, so a phone that cannot take the first size is tried smaller.
+   */
+  open(attempt: number): Promise<ReadableStream<Uint8Array>>;
   /** Settles when the phone goes away (the cable is pulled). */
   disconnected: Promise<void>;
   /** Lets go of the phone: stops the recorder and closes the USB link. */
@@ -28,6 +36,8 @@ export interface PhoneHandle {
   name: string;
   /** Lets go of the phone. */
   stop(): void;
+  /** How many pictures have been drawn so far (for the checks and for a bug report). */
+  frames(): number;
   /** Calls back, once, when the phone's picture ends by itself (unplugged, or the recorder keeps failing), with the reason in plain words. */
   whenEnded(cb: (reason: string) => void): void;
 }
@@ -44,8 +54,14 @@ export class PhoneError extends Error {
 
 /** How long to wait for the first picture before saying the phone sent none. */
 const FIRST_PICTURE_MS = 12_000;
-/** Pictures waiting to be decoded beyond this are dropped until the next key picture: the video falls behind, so catch up. */
-const MAX_QUEUE = 8;
+/** A recorder that stops sooner than this after it started has failed (it stops by itself only after three minutes). */
+const QUICK_MS = 3000;
+/** Tries (each smaller than the one before) before giving up on a recorder that stops at once. */
+const MAX_QUICK = 4;
+/** A pause before trying again, so the phone can let go of its video encoder. */
+const RETRY_PAUSE_MS = 500;
+/** How much of the start of what the recorder sent is kept, to read its own words if it will not start. */
+const HEAD_BYTES = 400;
 
 export class PhoneVideo {
   readonly stream: MediaStream;
@@ -55,8 +71,16 @@ export class PhoneVideo {
   private ctx: CanvasRenderingContext2D;
   private decoder: VideoDecoder | null = null;
   private reader = new AnnexBReader();
+  private head: Uint8Array = new Uint8Array(0);
   private sps: Uint8Array | null = null;
   private needKey = true;
+  /** When pictures started being skipped to wait for a key picture (null: none is being skipped). */
+  private waitingSince: number | null = null;
+  /** The reader of the recorder's stream, so a fresh start can end the stream. */
+  private current: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  private resyncing = false;
+  private lastResync = -Infinity;
+  private lastDraw = 0;
   private stopped = false;
   private firstOk: (() => void) | null = null;
   private firstFail: ((e: Error) => void) | null = null;
@@ -103,6 +127,7 @@ export class PhoneVideo {
       stream: this.stream,
       name: this.link.name,
       stop: () => void this.stop(),
+      frames: () => this.frames,
       whenEnded: (cb) => {
         if (this.endReason !== null) cb(this.endReason);
         else this.ended.push(cb);
@@ -145,32 +170,47 @@ export class PhoneVideo {
 
   private async run(): Promise<void> {
     let quick = 0;
+    let attempt = 0;
     while (!this.stopped) {
       const began = performance.now();
       let stream: ReadableStream<Uint8Array>;
       try {
-        stream = await this.link.open();
+        stream = await this.link.open(attempt);
       } catch (error) {
         this.fail(error instanceof Error ? error : new Error(String(error)));
         return;
       }
       this.reader = new AnnexBReader();
+      this.head = new Uint8Array(0);
       await this.pump(stream);
       if (this.stopped) return;
-      // the recorder ended (it stops after three minutes): open it again. If it ends at once every time, say so.
-      if (performance.now() - began < 3000) {
-        if (++quick >= 3) {
-          this.fail(new PhoneError('failed', 'The phone keeps stopping its screen recorder. Unlock the phone, check that no other app is recording its screen, and try again.'));
+      if (this.resyncing) {
+        // ended on purpose to get a fresh key picture: open it again at once, with the same settings, and do not count it as a failure
+        this.resyncing = false;
+        this.needKey = true;
+        this.waitingSince = null;
+        continue;
+      }
+      // the recorder ended: open it again (it stops by itself after three minutes). If it ends at once, try smaller; if that keeps
+      // happening, give up and say what the phone said.
+      if (performance.now() - began < QUICK_MS) {
+        const words = phoneWords(this.head);
+        console.warn(`[${BRAND.name}] The phone's screen recorder stopped at once (try ${attempt + 1} of ${MAX_QUICK}).`, { phone: this.link.info ?? this.link.name, said: words });
+        if (++quick >= MAX_QUICK) {
+          this.fail(new PhoneError('failed', stoppedMessage(words, this.link.info ?? this.link.name)));
           return;
         }
+        attempt++;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, RETRY_PAUSE_MS));
       } else {
-        quick = 0;
+        quick = 0; // it ran: keep the settings that worked
       }
     }
   }
 
   private async pump(stream: ReadableStream<Uint8Array>): Promise<void> {
     const rd = stream.getReader();
+    this.current = rd;
     let idle = 0;
     const tail = (): void => {
       for (const pic of this.reader.flush()) this.decode(pic);
@@ -180,6 +220,14 @@ export class PhoneVideo {
         const { done, value } = await rd.read();
         if (done || this.stopped) break;
         window.clearTimeout(idle);
+        if (this.head.length < HEAD_BYTES) {
+          // keep the start of what it sent: if it is the phone's own error and not video, it is what to show
+          const piece = value.subarray(0, HEAD_BYTES - this.head.length);
+          const next = new Uint8Array(this.head.length + piece.length);
+          next.set(this.head);
+          next.set(piece, this.head.length);
+          this.head = next;
+        }
         for (const pic of this.reader.push(value)) this.decode(pic);
         // the recorder sends nothing while the screen is still: the last picture is whole, so show it now instead of waiting for the next
         idle = window.setTimeout(tail, 40);
@@ -188,6 +236,7 @@ export class PhoneVideo {
       // the stream ended with an error: the loop opens it again, or gives up
     } finally {
       window.clearTimeout(idle);
+      this.current = null;
       try {
         rd.releaseLock();
       } catch {
@@ -205,18 +254,47 @@ export class PhoneVideo {
       this.needKey = true;
     }
     const decoder = this.decoder;
-    if (!decoder || decoder.state !== 'configured') return;
-    if (this.needKey && !pic.key) return;
-    if (decoder.decodeQueueSize > MAX_QUEUE) {
-      this.needKey = true;
-      return;
-    }
+    const usable = !!decoder && decoder.state === 'configured' && (!this.needKey || pic.key);
+    const now = performance.now();
+    // A picture that cannot be used (no decoder yet, or the decoder is waiting for a key picture) is skipped. Note since when, and do not
+    // wait for long: the phone's next key picture may be 10 seconds away. This runs even without a decoder, so a restart that was held
+    // back for a moment is tried again as soon as it is allowed.
+    if (!usable) this.waitingSince ??= now;
+    const reason = resyncReason({ queued: decoder?.decodeQueueSize ?? 0, waitingForKeySince: this.waitingSince, now, lastResync: this.lastResync });
+    if (reason) this.resync(reason);
+    if (!usable || this.decoder !== decoder) return; // (a restart has just closed this decoder)
     this.needKey = false;
+    this.waitingSince = null;
+    // Every picture is given to the decoder, however many are waiting: it takes a burst after a stall in its stride, and throwing pictures
+    // away would freeze the card until the next key picture, which the phone sends only every 10 seconds.
     try {
       decoder.decode(new EncodedVideoChunk({ type: pic.key ? 'key' : 'delta', timestamp: Math.round(performance.now() * 1000), data: pic.data }));
     } catch {
       this.needKey = true;
+      this.resync('a picture could not be decoded');
     }
+  }
+
+  /** Starts the phone's recorder again: a new recorder begins with a key picture at once, instead of one that may be 10 seconds away. */
+  private resync(reason: string): void {
+    const now = performance.now();
+    if (this.stopped || this.resyncing || !this.current || now - this.lastResync < RESYNC_GAP_MS) return;
+    this.lastResync = now;
+    this.resyncing = true;
+    // Let go of the decoder and the pictures waiting in it: the new recorder starts with a key picture, which sets up a fresh, empty decoder.
+    // Kept, the decoder would hold that picture behind the old backlog, and on a computer that cannot keep up the lag would grow.
+    const old = this.decoder;
+    this.decoder = null;
+    this.sps = null;
+    this.needKey = true;
+    this.waitingSince = null;
+    try {
+      old?.close();
+    } catch {
+      // already closed
+    }
+    console.warn(`[${BRAND.name}] The phone's picture lost its place (${reason}): starting its screen recorder again to get a fresh picture.`);
+    void this.current.cancel().catch(() => {});
   }
 
   private configure(codec: string): void {
@@ -229,11 +307,12 @@ export class PhoneVideo {
       const decoder = new VideoDecoder({
         output: (frame) => this.draw(frame),
         error: () => {
-          // a picture it could not read: start again at the next key picture
+          // a picture it could not read: start again at a key picture, and ask for one now (the next may be 10 seconds away)
           if (this.decoder === decoder) {
             this.decoder = null;
             this.sps = null;
             this.needKey = true;
+            this.resync('the decoder could not read a picture');
           }
         },
       });
@@ -248,6 +327,10 @@ export class PhoneVideo {
   private draw(frame: VideoFrame): void {
     try {
       if (this.stopped) return;
+      // after a stall many pictures come out together: draw only some of them (the last one, with none behind it, always is)
+      const now = performance.now();
+      if (!shouldDraw(this.decoder?.decodeQueueSize ?? 0, now - this.lastDraw)) return;
+      this.lastDraw = now;
       const w = frame.displayWidth;
       const h = frame.displayHeight;
       if (this.canvas.width !== w || this.canvas.height !== h) {

@@ -449,7 +449,7 @@ import { loadVision } from './vision.ts';
             return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
           terminal: d.terminal,
-          screen: { state: d.screen.state, asking: d.screen.asking, kind: d.screen.kind, note: d.screen.note, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
+          screen: { state: d.screen.state, asking: d.screen.asking, kind: d.screen.kind, note: d.screen.note, phoneFrames: d.screen.phoneFrames, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },

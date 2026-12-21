@@ -75,6 +75,9 @@ turns blue while what it holds is in your video (so up to two tabs).
   when you press the button, 61 KB), and the phone's own screen recorder (`screenrecord`, part of Android) writes H.264 video that
   Chrome's video decoder (WebCodecs) draws. No file is sent to the phone. **Limits**: the recorder stops after three minutes and is started
   again (the picture may pause for a second); it sends nothing while the screen does not change, so touch the phone if no picture comes;
+  the recorder is asked for the screen's own shape with the long side at most 1280 (a tall phone screen can be more than its encoder takes);
+  if it stops at once it is asked again smaller (1024, then 720), after stopping any `screenrecord` left running on the phone by an earlier share,
+  and after four stops the panel says which phone it is and quotes what the phone said (the same text is in the browser's console);
   a program like `adb`, Android Studio or scrcpy that already holds the phone blocks it (run `adb kill-server`); apps that hide their
   screen (some banking and video apps) show black; a recent Android; Chrome or Edge only (no iPhone: Apple gives a browser no way
   in; use QuickTime's New Movie Recording with the iPhone as the camera and share that window). The phone's key is kept in this

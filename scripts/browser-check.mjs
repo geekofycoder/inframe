@@ -897,6 +897,9 @@ try {
   check('phone: this Chrome can encode and decode H.264, so the phone checks can run (they use real video)', h264 === true);
   const installFakePhone = () => p.evaluate(() => {
     window.phoneOpens = 0;
+    window.phoneAttempts = []; // the try number each time the recorder was asked for (0 first, then up after each stop at once)
+    window.phoneBurst = false; // true: stream the pictures made by buildBurst at 120 a second by the clock, catching up in a burst after a stall
+    window.phoneFailUntil = 0; // tries below this number stop at once, printing an error, as a phone's recorder does when it cannot start
     window.phoneClosed = false;
     window.phoneSay = [];
     window.phoneRecorderMs = 3000; // the real recorder stops after three minutes: this one after three seconds, so the reopening is seen
@@ -909,10 +912,29 @@ try {
       const W = 352, H = 640;
       return {
         name: 'Test phone',
+        info: 'Test phone, Android 14',
         disconnected: gone,
         close: async () => { window.phoneClosed = true; },
-        open: async () => {
+        open: async (attempt) => {
+          window.phoneAttempts.push(attempt);
+          if (attempt < window.phoneFailUntil) return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('ERROR: unable to configure the encoder (test)\n')); c.close(); } });
           window.phoneOpens++;
+          if (window.phoneBurst && window.phoneBurstChunks) {
+            const chunks = window.phoneBurstChunks;
+            let timer = 0;
+            return new ReadableStream({
+              start(c) {
+                const t0 = performance.now();
+                let next = 0;
+                timer = setInterval(() => {
+                  const due = Math.floor(((performance.now() - t0) * 120) / 1000); // by the clock: a stall of the page is caught up in a burst, as USB events are
+                  while (next <= due && next < chunks.length) c.enqueue(chunks[next++]);
+                  if (next >= chunks.length) { clearInterval(timer); try { c.close(); } catch { /* closed */ } }
+                }, 4);
+              },
+              cancel() { clearInterval(timer); },
+            });
+          }
           const canvas = document.createElement('canvas');
           canvas.width = W;
           canvas.height = H;
@@ -983,6 +1005,87 @@ try {
   check('phone: unplugged, the card leaves the video at once, the phone is let go, and the panel says why', (await waitFor(p, (k) => window[k]?.().screen.state === 'idle' && window[k]().deck.visible === false, DEBUG, 8000)) && (await p.evaluate(() => window.phoneClosed)) === true && /unplugged/.test(await phoneText()), await phoneText());
   await p.waitForTimeout(700);
   check('phone: ... and the video is just the camera again', (await region({ x: 0, y: 0, w: 4000, h: 4000 }, colours)).red.n < 200 && (await dbg()).card === null);
+  // a recorder that stops at once (a phone whose encoder will not take the first size): it is asked for again, smaller each time
+  await installFakePhone();
+  await p.evaluate(() => { window.phoneFailUntil = 2; window.phoneRecorderMs = 60000; });
+  await clickText('Share an Android phone');
+  check('phone: a recorder that stops at once is tried again, with a higher try number each time (0, 1, 2), and when the third works the phone is shared', (await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone', DEBUG, 25000)) && JSON.stringify(await p.evaluate(() => window.phoneAttempts)) === '[0,1,2]', JSON.stringify(await p.evaluate(() => window.phoneAttempts)));
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  // a recorder that never starts: four tries, then the phone's own words and its model, and nothing is shared
+  await installFakePhone();
+  await p.evaluate(() => { window.phoneFailUntil = 99; window.phoneRecorderMs = 60000; });
+  await clickText('Share an Android phone');
+  check('phone: a recorder that never starts is given up on after four tries, and the panel says what the phone said and which phone it is', (await waitFor(p, (id) => { const t = [...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' '); return /keeps stopping/.test(t) && /unable to configure the encoder/.test(t) && /Test phone, Android 14/.test(t) && /Stop sharing/.test(t); }, PANEL, 25000)) && JSON.stringify(await p.evaluate(() => window.phoneAttempts)) === '[0,1,2,3]' && (await scr()).state === 'idle' && (await p.evaluate(() => window.phoneClosed)) === true, JSON.stringify(await p.evaluate(() => window.phoneAttempts)) + ' ' + (await phoneText()));
+  check('phone: ... and the video is just the camera (nothing was shared)', (await dbg()).card === null && (await region({ x: 0, y: 0, w: 4000, h: 4000 }, colours)).red.n < 200);
+  // fast scrolling on a 120 Hz phone while the page (Meet) is busy: a stall brings many pictures at once. They used to be thrown away until the
+  // next key picture, and the phone sends one only every 10 seconds, so the card froze for up to 10 seconds. Six seconds of pictures with one key
+  // picture at the start are made first (not on the clock of the share), then streamed by the clock.
+  await p.evaluate(async () => {
+    const W = 352, H = 640, N = 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const x = canvas.getContext('2d');
+    const chunks = [];
+    const enc = new VideoEncoder({ output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); chunks.push(b); }, error: () => {} });
+    enc.configure({ codec: 'avc1.42001f', width: W, height: H, bitrate: 3_000_000, framerate: 120, avc: { format: 'annexb' }, latencyMode: 'realtime' });
+    for (let n = 0; n < N; n++) {
+      x.fillStyle = 'rgb(229,57,53)';
+      x.fillRect(0, 0, W / 2, H);
+      x.fillStyle = 'rgb(30,64,175)';
+      x.fillRect(W / 2, 0, W / 2, H);
+      x.fillStyle = '#fff';
+      x.fillRect(8 + (n % 40) * 7, 8 + ((n * 13) % 500), 16, 16); // every picture differs
+      const f = new VideoFrame(canvas, { timestamp: n * 8333 });
+      enc.encode(f, { keyFrame: n === 0 });
+      f.close();
+      while (enc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 2));
+    }
+    await enc.flush();
+    enc.close();
+    window.phoneBurstChunks = chunks;
+  });
+  const phoneFrames = () => p.evaluate((k) => window[k]().screen.phoneFrames, DEBUG);
+  const stall = (ms) => p.evaluate((n) => { const s = performance.now(); while (performance.now() - s < n); }, ms);
+  await installFakePhone();
+  await p.evaluate(() => { window.phoneBurst = true; window.phoneRecorderMs = 60000; });
+  await clickText('Share an Android phone');
+  check('phone: a phone that sends 120 pictures a second is shared', await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone', DEBUG, 25000));
+  await p.waitForTimeout(300);
+  const f0 = await phoneFrames();
+  await p.waitForTimeout(500);
+  const f1 = await phoneFrames();
+  await stall(400);
+  const f2 = await phoneFrames();
+  await p.waitForTimeout(900);
+  const f3 = await phoneFrames();
+  check('phone: the page stalls for 0.4 s while 120 pictures a second arrive: the picture carries on straight away (it used to freeze until the next key picture, which the phone sends only every 10 s)', f1 - f0 >= 15 && f3 - f2 >= 25, JSON.stringify({ before: f1 - f0, afterTheStall: f3 - f2 }));
+  check('phone: ... and nothing was thrown away or restarted for it (one recorder, no "lost its place" in the console)', (await p.evaluate(() => window.phoneOpens)) === 1 && !problems.some((t) => /lost its place/.test(t)));
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  // a stall so long that the decoder is far behind (2.5 s of pictures at once): the recorder is started again, which begins with a key picture at once
+  await installFakePhone();
+  await p.evaluate(() => { window.phoneBurst = true; window.phoneRecorderMs = 60000; });
+  await clickText('Share an Android phone');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone', DEBUG, 25000);
+  await p.waitForTimeout(300);
+  await stall(2500);
+  check('phone: a stall so long that the decoder is hopelessly behind starts the recorder again (a fresh key picture at once, not up to 10 s later)', await waitFor(p, () => window.phoneOpens >= 2, null, 8000), String(await p.evaluate(() => window.phoneOpens)));
+  const g0 = await phoneFrames();
+  await p.waitForTimeout(1000);
+  const g1 = await phoneFrames();
+  check('phone: ... and the picture is moving again within a second of that', g1 - g0 >= 20, String(g1 - g0));
+  const lost = problems.filter((t) => /lost its place/.test(t));
+  check('phone: ... and why is written to the console (for a bug report)', lost.length >= 1 && lost.every((t) => /behind/.test(t)), String(lost.length));
+  for (let i = problems.length - 1; i >= 0; i--) if (/lost its place/.test(problems[i])) problems.splice(i, 1);
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  // each stop at once is also written to the console (for a bug report). The suite counts any "[InFrame]" console line as a problem, so these
+  // expected ones are checked and then taken out of the list
+  const stopLines = problems.filter((t) => /screen recorder stopped at once/.test(t));
+  check('phone: every stop at once is written to the browser console with the phone, the try number and what the phone said (2 + 4 lines here)', stopLines.length === 6 && stopLines.every((t) => /Test phone, Android 14/.test(t) && /unable to configure the encoder/.test(t)) && /try 4 of 4/.test(stopLines[5]), String(stopLines.length));
+  for (let i = problems.length - 1; i >= 0; i--) if (/screen recorder stopped at once/.test(problems[i])) problems.splice(i, 1);
   // a phone that is switched to from a window keeps the window until the phone has a picture
   await installFakeScreen();
   await clickText('Share a window');

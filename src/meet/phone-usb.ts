@@ -10,6 +10,8 @@
 import { Adb, AdbDaemonTransport } from '@yume-chan/adb';
 import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
 import { AdbDaemonWebUsbDevice, matchFilters } from '@yume-chan/adb-daemon-webusb';
+import { parseWmSize, recorderArgs } from './phone-recorder.ts';
+import type { Size } from './phone-recorder.ts';
 import type { PhoneLink } from './phone-video.ts';
 
 /** The browser's USB types, taken from the library's own signature (they are not global here). */
@@ -30,9 +32,6 @@ const ADB_INTERFACE = { classCode: 0xff, subclassCode: 0x42, protocolCode: 1 };
 
 /** The phone has this long to be unlocked and to have "Allow USB debugging" tapped. */
 const ALLOW_MS = 60_000;
-/** A moderate bit rate: sharp enough to read, light enough for the cable and the decoder. The recorder's own limit is three minutes. */
-const RECORDER = ['screenrecord', '--output-format=h264', '--bit-rate', '6000000', '--time-limit', '180', '-'];
-
 const text = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function connectFailed(error: unknown): PhoneError {
@@ -97,6 +96,21 @@ export async function connectPhone(say: (text: string) => void, chosen: UsbDevic
     // the name is only for the panel
   }
 
+  // what the panel says if the recorder will not start, and what size to ask for (see phone-recorder.ts)
+  let info = name;
+  try {
+    const release = (await adb.getProp('ro.build.version.release')).trim();
+    if (release) info = `${name}, Android ${release}`;
+  } catch {
+    // only for the message
+  }
+  let screen: Size | null = null;
+  try {
+    screen = parseWmSize(await adb.subprocess.noneProtocol.spawnWaitText(['wm', 'size']));
+  } catch {
+    // the recorder then picks a size itself
+  }
+
   let recorder: { output: unknown; kill(): unknown } | null = null;
   const stopRecorder = async (): Promise<void> => {
     const r = recorder;
@@ -108,13 +122,27 @@ export async function connectPhone(say: (text: string) => void, chosen: UsbDevic
     }
   };
 
+  // A recorder from an earlier share (the page was reloaded, or Stop sharing came while the screen was still) can still be running and
+  // holding the phone's video encoder, so a new one stops at once. Stop any before starting.
+  const stopLeftovers = async (): Promise<void> => {
+    for (const command of [['pkill', '-2', 'screenrecord'], ['killall', '-2', 'screenrecord']]) {
+      try {
+        await adb.subprocess.noneProtocol.spawnWaitText(command);
+      } catch {
+        // that tool is not on this phone
+      }
+    }
+  };
+
   return {
     name,
+    info,
     disconnected: transport.disconnected,
-    async open() {
+    async open(attempt) {
       await stopRecorder();
+      await stopLeftovers();
       try {
-        recorder = await adb.subprocess.noneProtocol.spawn(RECORDER);
+        recorder = await adb.subprocess.noneProtocol.spawn(recorderArgs(attempt, screen));
       } catch (error) {
         throw new PhoneError('failed', `The phone would not start its screen recorder (${text(error)}). It needs a recent Android.`);
       }
