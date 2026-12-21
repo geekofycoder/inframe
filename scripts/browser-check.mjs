@@ -889,6 +889,142 @@ try {
   await clickText('Show in my video');
   check('screen: back on Slides, the slide shows again', await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG));
 
+  // ---- sharing an Android phone. The suite has no phone, so a stand-in PhoneLink writes REAL H.264 video (Chrome's own encoder: a portrait
+  // picture, red on the left and blue on the right, with a small square that moves so every picture differs). From there it is the real
+  // path: the stream is read, cut into pictures, decoded by WebCodecs, drawn on a canvas, and shared like a window. Only the USB side
+  // (Chrome's USB box, the phone's "Allow USB debugging", the phone's screen recorder) is proven with a real phone, not here.
+  const h264 = await p.evaluate(async () => (typeof VideoEncoder !== 'undefined' && typeof VideoDecoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 352, height: 640, bitrate: 1_500_000, framerate: 15, avc: { format: 'annexb' } })).supported) || false);
+  check('phone: this Chrome can encode and decode H.264, so the phone checks can run (they use real video)', h264 === true);
+  const installFakePhone = () => p.evaluate(() => {
+    window.phoneOpens = 0;
+    window.phoneClosed = false;
+    window.phoneSay = [];
+    window.phoneRecorderMs = 3000; // the real recorder stops after three minutes: this one after three seconds, so the reopening is seen
+    let unplug;
+    const gone = new Promise((r) => { unplug = r; });
+    window.phoneUnplug = () => unplug();
+    window.__inframePhoneTest = async (say) => {
+      say('Fake phone: connecting…');
+      window.phoneSay.push('hook');
+      const W = 352, H = 640;
+      return {
+        name: 'Test phone',
+        disconnected: gone,
+        close: async () => { window.phoneClosed = true; },
+        open: async () => {
+          window.phoneOpens++;
+          const canvas = document.createElement('canvas');
+          canvas.width = W;
+          canvas.height = H;
+          const x = canvas.getContext('2d');
+          let controller;
+          let n = 0;
+          let timer = 0;
+          let enc;
+          const stream = new ReadableStream({ start(c) { controller = c; }, cancel() { clearInterval(timer); try { enc.close(); } catch { /* closed */ } } });
+          enc = new VideoEncoder({ output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); try { controller.enqueue(b); } catch { /* the stream is closed */ } }, error: () => {} });
+          enc.configure({ codec: 'avc1.42001f', width: W, height: H, bitrate: 1_500_000, framerate: 15, avc: { format: 'annexb' }, latencyMode: 'realtime' });
+          const began = performance.now();
+          timer = window.setInterval(() => {
+            if (performance.now() - began > window.phoneRecorderMs) {
+              clearInterval(timer);
+              enc.flush().then(() => { try { enc.close(); controller.close(); } catch { /* closed */ } }, () => {});
+              return;
+            }
+            x.fillStyle = 'rgb(229,57,53)';
+            x.fillRect(0, 0, W / 2, H);
+            x.fillStyle = 'rgb(30,64,175)';
+            x.fillRect(W / 2, 0, W / 2, H);
+            x.fillStyle = '#fff';
+            x.fillRect(8 + (n % 10) * 8, 8, 16, 16);
+            const f = new VideoFrame(canvas, { timestamp: n * 66_666 });
+            enc.encode(f, { keyFrame: n % 15 === 0 });
+            f.close();
+            n++;
+          }, 66);
+          return stream;
+        },
+      };
+    };
+  });
+  const phoneText = () => sr((r) => [...r.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' '));
+  const screenDrop = (r) => [...r.querySelectorAll('.drop')].find((d) => /Share a window/.test(d.textContent));
+  await clickText('Screen');
+  check('phone: the Screen tab offers "Share an Android phone" next to "Share a window", and says what to do on the phone', await sr((r) => ['Share a window', 'Share an Android phone'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null)) && /USB debugging/.test([...r.querySelectorAll('.drop')].find((d) => /Share a window/.test(d.textContent))?.textContent ?? '') && /Do Not Disturb/.test([...r.querySelectorAll('.drop')].find((d) => /Share a window/.test(d.textContent))?.textContent ?? '')));
+  await installFakePhone();
+  await clickText('Share an Android phone');
+  check('phone: pressing it connects, and the panel is live with the phone\'s name, as a phone and not a window', await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone' && window[k]().screen.name === 'Test phone', DEBUG, 20000), JSON.stringify((await scr())));
+  const ph = await scr();
+  check('phone: the picture is the phone\'s own size (352 x 640, portrait), decoded from real H.264', ph.width === 352 && ph.height === 640, `${ph.width} x ${ph.height}`);
+  check('phone: it is not in the video until Show is pressed (the slide stays)', (await dbg()).shown === 'slides' && (await dbg()).visible === true);
+  check('phone: the panel shows a live copy of it, named', await sr((r) => { const t = r.querySelector('.panel [aria-label*="Test phone"]'); return !!t && t.offsetParent !== null && t.width > 40 && t.height > 40; }));
+  check('phone: the buttons offer to switch (Share something else, Share a phone) and Stop sharing, and the name is shown', await sr((r) => ['Share something else', 'Share a phone', 'Stop sharing'].every((t) => [...r.querySelectorAll('button')].some((b) => b.textContent === t && b.offsetParent !== null)) && [...r.querySelectorAll('.file-name')].some((n) => n.textContent === 'Test phone')));
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible && !!window[k]().deck.card, DEBUG);
+  await p.waitForTimeout(900);
+  const phCard = (await dbg()).card;
+  const phPx = await region(phCard, colours);
+  check('phone: Show puts it on the card in the sent video the right way round (red on the left of blue), in the phone\'s portrait shape', phPx.red.n > 1000 && phPx.blue.n > 1000 && phPx.red.x < phPx.blue.x && Math.abs(phCard.w / phCard.h - 352 / 640) < 0.03, JSON.stringify({ red: phPx.red, blue: phPx.blue, shape: (phCard.w / phCard.h).toFixed(3) }));
+  check('phone: the Screen tab is picked out as the one in the video, with a Hide button', (await sr((r) => [...r.querySelectorAll('.tab.live')].map((t) => t.textContent).join())) === 'Screen' && (await sr((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Hide from my video'))));
+  await p.waitForTimeout(4300);
+  check('phone: when the phone\'s recorder stops (it does after three minutes) it is started again, and the picture carries on', (await p.evaluate(() => window.phoneOpens)) >= 2 && (await scr()).state === 'live' && (await region((await dbg()).card, colours)).red.n > 1000);
+  await clickText('Hide from my video');
+  await p.waitForTimeout(700);
+  check('phone: Hide takes it out of the video and keeps the phone connected', (await dbg()).visible === false && (await scr()).state === 'live' && (await p.evaluate(() => window.phoneClosed)) === false && (await region({ x: 0, y: 0, w: 4000, h: 4000 }, colours)).red.n < 200);
+  await clickText('Stop sharing');
+  check('phone: Stop sharing lets go of the phone (its link is closed) and goes back to the start screen', (await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000)) && (await p.evaluate(() => window.phoneClosed)) === true && (await sr((r) => [...r.querySelectorAll('.drop')].find((d) => /Share a window/.test(d.textContent)).offsetParent !== null)));
+  // the cable is pulled while it is in the video
+  await installFakePhone();
+  await clickText('Share an Android phone');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone', DEBUG, 20000);
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'screen' && window[k]().deck.visible, DEBUG);
+  await p.evaluate(() => window.phoneUnplug());
+  check('phone: unplugged, the card leaves the video at once, the phone is let go, and the panel says why', (await waitFor(p, (k) => window[k]?.().screen.state === 'idle' && window[k]().deck.visible === false, DEBUG, 8000)) && (await p.evaluate(() => window.phoneClosed)) === true && /unplugged/.test(await phoneText()), await phoneText());
+  await p.waitForTimeout(700);
+  check('phone: ... and the video is just the camera again', (await region({ x: 0, y: 0, w: 4000, h: 4000 }, colours)).red.n < 200 && (await dbg()).card === null);
+  // a phone that is switched to from a window keeps the window until the phone has a picture
+  await installFakeScreen();
+  await clickText('Share a window');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live', DEBUG, 8000);
+  await installFakePhone();
+  await clickText('Share a phone');
+  check('phone: switching from a window to a phone: the window stays shared until the phone has a picture, then the phone replaces it', await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone' && window[k]().screen.name === 'Test phone', DEBUG, 20000) && (await p.evaluate(() => window.screenTrack.readyState)) === 'ended');
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  // what a person meets with a real phone: the real USB side is loaded from the site (phone-usb.mjs) and Chrome's USB box is stood in for
+  await p.evaluate(() => { delete window.__inframePhoneTest; });
+  const hasUsb = await p.evaluate(() => !!navigator.usb);
+  check('phone: this Chrome offers WebUSB on the stand-in page, so the real USB side can be loaded and tried', hasUsb === true);
+  // Chrome opens its USB box only for a few seconds after a click. The phone code is downloaded in the same click, so the box is asked for
+  // FIRST: here the download is held back six seconds, and the box must still be asked for while the click counts (and answered without waiting)
+  await p.route('**/phone-usb.mjs', async (route) => { await new Promise((done) => setTimeout(done, 6000)); await route.continue().catch(() => {}); }); // (the route is taken off again before the six seconds are up: continuing it then is not an error)
+  await p.evaluate(() => { window.phoneActive = null; navigator.usb.requestDevice = async () => { window.phoneActive = navigator.userActivation.isActive; throw new DOMException('No device selected.', 'NotFoundError'); }; });
+  const clickedAt = Date.now();
+  await clickText('Share an Android phone');
+  check('phone: Chrome\'s USB box is asked for in the click itself, before the phone code has downloaded (held back 6 s here), so a slow network cannot make the click go stale', (await waitFor(p, (id) => /No phone was chosen/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 20000)) && (await p.evaluate(() => window.phoneActive)) === true && Date.now() - clickedAt < 5000, `active ${await p.evaluate(() => window.phoneActive)}, ${Date.now() - clickedAt} ms`);
+  await p.unroute('**/phone-usb.mjs');
+  await p.evaluate(() => { navigator.usb.requestDevice = async () => { throw new DOMException('No device selected.', 'NotFoundError'); }; });
+  await clickText('Share an Android phone');
+  check('phone: closing Chrome\'s USB box without choosing says so in plain words, changes nothing, and the button is back', await waitFor(p, (id) => /No phone was chosen/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 20000) && (await scr()).state === 'idle' && (await dbg()).visible === false && (await sr((r) => [...r.querySelectorAll('button')].some((b) => b.textContent === 'Share an Android phone' && !b.disabled))));
+  await p.evaluate(() => { navigator.usb.requestDevice = async () => { throw new DOMException('Must be handling a user gesture to show a permission request.', 'SecurityError'); }; });
+  await clickText('Share an Android phone');
+  check('phone: Chrome wanting a fresh click is said in plain words', await waitFor(p, (id) => /fresh click/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 10000));
+  await p.evaluate(() => { navigator.usb.requestDevice = async () => { throw new DOMException('USB is blocked on this page.', 'NotAllowedError'); }; });
+  await clickText('Share an Android phone');
+  check('phone: any other failure of Chrome\'s USB box (it is blocked on this page) is passed on in plain words, with Chrome\'s own reason', await waitFor(p, (id) => /Chrome could not open its USB box \(USB is blocked on this page/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 10000));
+  // the real phone-usb.mjs is downloaded and run (Tango and all, under the stand-in page's rules) when a device without a debug service is chosen
+  await p.evaluate(() => { navigator.usb.requestDevice = async () => ({ vendorId: 1, productId: 2, serialNumber: 'x', opened: false, configuration: null, configurations: [] }); });
+  await clickText('Share an Android phone');
+  check('phone: a USB device that has no debug service is said so in plain words (the real phone-usb.mjs was downloaded and run)', await waitFor(p, (id) => /no debug service/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 20000) && (await scr()).state === 'idle');
+  await p.evaluate(() => { Object.defineProperty(navigator, 'usb', { value: undefined, configurable: true }); });
+  await clickText('Share an Android phone');
+  check('phone: a page that cannot use USB says so, and what to check', await waitFor(p, (id) => /cannot use USB/.test([...document.getElementById(id).shadowRoot.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' ')), PANEL, 10000));
+  await p.evaluate(() => { delete navigator.usb; });
+  await clickText('Slides');
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG, 5000);
+
   // ---- the Terminal tab: a terminal in your video. A real helper (terminal/host.mjs) runs a real program; the tab connects to it and puts its screen on the card.
   // The program draws a red block and a blue block side by side (so the video can be checked for the right way round), and a green block once something is typed.
   const { startHost } = await import(new URL('../terminal/host.mjs', import.meta.url).href);

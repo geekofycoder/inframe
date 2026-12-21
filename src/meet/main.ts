@@ -32,6 +32,7 @@ import type { FacePoint } from './face-model.ts';
 import { HandModel } from './hand-model.ts';
 import { Laser } from './laser.ts';
 import { createPanel } from './panel.ts';
+import { openPhone } from './phone.ts';
 import type { Panel, PanelInfo } from './panel.ts';
 import { Presenter } from './presenter.ts';
 import { loadVision } from './vision.ts';
@@ -303,6 +304,7 @@ import { loadVision } from './vision.ts';
       openPicture: (blob, name) => void deck.openPicture(blob, name),
       togglePicture: () => deck.toggle('picture'),
       screenStart: () => void deck.screen.start(),
+      screenPhone: () => void deck.screen.startWith((say) => openPhone(base, test, say)),
       screenStop: () => {
         deck.screen.stop();
         deck.hideIf('screen');
@@ -447,7 +449,7 @@ import { loadVision } from './vision.ts';
             return { visible: c.visible, chars: c.text.text.length, font: c.text.font, align: c.text.align, size: c.text.size, sizeUsed: c.text.sizeUsed, fit: c.text.fit, ready: c.text.ready, place: c.place, vplace: c.vplace, card: c.card };
           })(),
           terminal: d.terminal,
-          screen: { state: d.screen.state, asking: d.screen.asking, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
+          screen: { state: d.screen.state, asking: d.screen.asking, kind: d.screen.kind, note: d.screen.note, error: d.screen.error, name: d.screen.name, width: d.screen.width, height: d.screen.height, zoom: d.screen.zoom, crop: d.screen.crop },
           pic: { state: d.pic.state, error: d.pic.error, name: d.pic.name, width: d.pic.width, height: d.pic.height, zoom: d.pic.zoom, crop: d.pic.crop },
         };
       },

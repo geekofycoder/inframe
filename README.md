@@ -64,6 +64,22 @@ turns blue while what it holds is in your video (so up to two tabs).
   or Chrome's own "Stop sharing" bar, ends it and the card
   leaves the video; × lets go of it too. Do not pick the browser window that holds the call: it shows the video inside itself.
   Not known until tried on a real call: whether Meet's page lets a bookmark ask for a window (the panel says so if not).
+- **An Android phone, on its cable** (dev site): the Screen tab's **Share an Android phone** shows the phone's screen on the same card, with no
+  window, no app on the Mac and nothing installed on the phone. Plug the phone in, turn on **USB debugging** once (Settings, Developer
+  options), press the button, choose the phone in Chrome's USB box and tap **Allow** on the phone (tick Always allow to stop it asking).
+  From there it is a window: the live copy in the panel, zoom, **Show in my video**, shape, presentation mode, Hide, Stop sharing. A
+  phone is tall, so use the Portrait shape or presentation mode (it fits the whole phone, with you in the bubble). **Share a phone** switches
+  to a phone while another share runs; the old one stays until the phone has a picture. Unplugging the phone takes the card out of the video
+  and the panel says why. Notifications on the phone would be in the video: turn on Do Not Disturb first. How it works: Chrome's USB feature
+  (WebUSB) talks to the phone with a browser version of Android's debug bridge (Tango, MIT, built into `phone-usb.mjs`, downloaded only
+  when you press the button, 61 KB), and the phone's own screen recorder (`screenrecord`, part of Android) writes H.264 video that
+  Chrome's video decoder (WebCodecs) draws. No file is sent to the phone. **Limits**: the recorder stops after three minutes and is started
+  again (the picture may pause for a second); it sends nothing while the screen does not change, so touch the phone if no picture comes;
+  a program like `adb`, Android Studio or scrcpy that already holds the phone blocks it (run `adb kill-server`); apps that hide their
+  screen (some banking and video apps) show black; a recent Android; Chrome or Edge only (no iPhone: Apple gives a browser no way
+  in; use QuickTime's New Movie Recording with the iPhone as the camera and share that window). The phone's key is kept in this
+  browser's storage for meet.google.com, so the phone knows this computer next time. **Not tried with a real phone**: the checks use a
+  stand-in that writes real H.264, so the USB box, the "Allow USB debugging" step and the phone's recorder are untried.
 - A paste on the panel goes to Text when the clipboard has words, else to Picture when it has a picture; a dropped picture goes
   to Picture, a dropped .pptx or .xlsx to Slides. Nothing pasted goes into the video until you press Show (a clipboard can hold
   something private): pasted into a tab that is in the video, the card leaves the video until you press Show again. Typing in

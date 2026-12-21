@@ -7,8 +7,12 @@
 // last (it can still happen by choosing the browser window that holds Meet; the panel warns). Chrome's own "Stop sharing" bar
 // ends the share too, and the card then leaves the video. Whether Meet's page lets an injected script ask for a screen is not
 // known until it is tried on a real call: if it does not, the panel says so.
+//
+// An Android phone on a USB cable is shared the same way (startWith): its picture arrives as a MediaStream drawn from a canvas
+// (phone-video.ts), so everything after the stream is shared with windows: zoom, shape, presentation mode, Show and Hide.
 
 import type { Rect } from '../sheet/types.ts';
+import type { PhoneHandle } from './phone-video.ts';
 import { fitRect, zoomOf } from './shape.ts';
 
 export interface ScreenInfo {
@@ -18,6 +22,10 @@ export interface ScreenInfo {
   asking: boolean;
   /** Why it could not start, or a note after it was cancelled. */
   error: string;
+  /** What is being shared or asked for: a window, or an Android phone on a cable. */
+  kind: 'window' | 'phone';
+  /** While a phone is being connected: what to do or wait for now (empty otherwise). */
+  note: string;
   /** What is shared, as Chrome names it (a window or tab title). */
   name: string;
   /** The shared picture's size, and the part of it shown in the video (its pixels). */
@@ -34,6 +42,8 @@ export class ScreenShare {
   asking = false;
   error = '';
   name = '';
+  kind: 'window' | 'phone' = 'window';
+  note = '';
   /** Where the zoom is going, and where the easing has got to (the shared picture's pixels). */
   target: Rect = { x: 0, y: 0, w: 1, h: 1 };
   crop: Rect = { x: 0, y: 0, w: 1, h: 1 };
@@ -41,6 +51,7 @@ export class ScreenShare {
   shape: number | null = null;
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
+  private phone: PhoneHandle | null = null;
   private gen = 0;
   private seen = { w: 0, h: 0 };
   private onChange: () => void;
@@ -106,6 +117,51 @@ export class ScreenShare {
       for (const t of stream.getTracks()) t.stop(); // closed or stopped while the picker was open
       return;
     }
+    this.kind = 'window';
+    await this.adopt(stream, undefined, gen, null);
+  }
+
+  /**
+   * Shares an Android phone instead of a window. `open` connects to the phone (it may take a while: Chrome's USB box, the phone's
+   * "Allow USB debugging" question) and says what is happening through `say`. Like a window, while one is already shared it stays in
+   * the video until the new one has a picture, and a phone that cannot be reached changes nothing. Must be called from a click.
+   */
+  async startWith(open: (say: (text: string) => void) => Promise<PhoneHandle>): Promise<void> {
+    if (this.asking) return;
+    const gen = ++this.gen;
+    const switching = this.state === 'live';
+    this.asking = true;
+    if (!switching) this.state = 'asking';
+    this.kind = 'phone';
+    this.error = '';
+    this.note = '';
+    this.onChange();
+    let handle: PhoneHandle;
+    try {
+      handle = await open((text) => {
+        if (gen !== this.gen) return;
+        this.note = text;
+        this.onChange();
+      });
+    } catch (error) {
+      if (gen !== this.gen) return;
+      this.asking = false;
+      this.note = '';
+      this.state = this.video ? 'live' : 'idle';
+      if (this.video) this.kind = this.phone ? 'phone' : 'window';
+      this.error = (error as Error)?.message || 'The phone could not be shared.';
+      this.onChange();
+      return;
+    }
+    if (gen !== this.gen) {
+      handle.stop(); // closed or stopped while it was connecting
+      return;
+    }
+    await this.adopt(handle.stream, handle.name, gen, handle);
+  }
+
+  /** Puts a stream in the hidden video and makes it the share (the one already running is replaced once this one has a picture). */
+  private async adopt(stream: MediaStream, label: string | undefined, gen: number, phone: PhoneHandle | null): Promise<void> {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
@@ -120,21 +176,32 @@ export class ScreenShare {
     if (gen !== this.gen) {
       video.srcObject = null;
       for (const t of stream.getTracks()) t.stop(); // stopped meanwhile
+      phone?.stop();
       return;
     }
     this.release(); // a share already running is replaced
     this.video = video;
     this.stream = stream;
+    this.phone = phone;
+    this.kind = phone ? 'phone' : 'window';
     const track = stream.getVideoTracks()[0];
-    this.name = track?.label ?? '';
+    this.name = label ?? track?.label ?? '';
     track?.addEventListener('ended', () => {
       if (this.stream !== stream) return;
       this.stop(); // Chrome's "Stop sharing"
       this.onEnded();
     });
+    phone?.whenEnded((reason) => {
+      if (this.stream !== stream) return;
+      this.stop(); // the phone went away (unplugged): say why
+      this.error = reason;
+      this.onChange();
+      this.onEnded();
+    });
     video.addEventListener('resize', () => this.fit());
     this.fit();
     this.asking = false;
+    this.note = '';
     this.state = 'live';
     this.onChange();
   }
@@ -156,7 +223,9 @@ export class ScreenShare {
     this.asking = false;
     this.state = 'idle';
     this.error = '';
+    this.note = '';
     this.name = '';
+    this.kind = 'window';
     this.onChange();
   }
 
@@ -164,6 +233,8 @@ export class ScreenShare {
     const stream = this.stream;
     this.stream = null;
     for (const t of stream?.getTracks() ?? []) t.stop();
+    this.phone?.stop(); // lets go of the phone's USB link
+    this.phone = null;
     if (this.video) {
       this.video.srcObject = null;
       this.video.remove();
@@ -180,6 +251,8 @@ export class ScreenShare {
       state: this.state,
       asking: this.asking,
       error: this.error,
+      kind: this.kind,
+      note: this.note,
       name: this.name,
       width: w,
       height: this.height,

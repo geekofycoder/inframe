@@ -1,5 +1,5 @@
 // The Screen tab of the Meet panel: share a window (or a browser tab) and its live picture goes on the card beside you. Pick it in
-// Chrome's own picker, see a small live copy here with a box round the part that is in the video (drag it, scroll to zoom), then
+// Chrome's own picker (or, for an Android phone on a USB cable, press Share an Android phone: see phone-usb.ts), see a small live copy here with a box round the part that is in the video (drag it, scroll to zoom), then
 // "Show in my video". Nothing is shown to the call until you press Show, as a window can hold something private. Built with the
 // DOM's own calls (Meet requires Trusted Types). The sharing itself is screen.ts.
 
@@ -9,6 +9,8 @@ import type { TabSection } from './paste-panel.ts';
 
 export interface ScreenActions {
   screenStart(): void;
+  /** Shares an Android phone on a USB cable instead of a window. */
+  screenPhone(): void;
   screenStop(): void;
   toggleScreen(): void;
   screenZoomTo(z: number, at?: { x: number; y: number }): void;
@@ -28,10 +30,13 @@ export function createScreenSection(actions: ScreenActions): TabSection {
 
   const start = el('div', 'drop');
   const share = button('Share a window', 'main', () => actions.screenStart());
+  const sharePhone = button('Share an Android phone', 'small wide', () => actions.screenPhone());
   start.append(
-    el('p', 'drop-title', 'Share a window into your video'),
+    el('p', 'drop-title', 'Share a window or a phone into your video'),
     share,
     el('p', 'drop-text', 'Pick a window or tab other than the one that holds this call, or it would show itself. Nothing is shown until you press Show.'),
+    sharePhone,
+    el('p', 'drop-text', 'A phone: plug it in, and turn on USB debugging and Do Not Disturb on it first.'),
   );
 
   const zt = createZoomThumb({ centreOn: (x, y) => actions.screenCentreOn(x, y), zoomBy: (f, at) => actions.screenZoomBy(f, at), zoomTo: (z, at) => actions.screenZoomTo(z, at) }, 'Drag the box to move round the window. Drag a corner or scroll to zoom.');
@@ -60,10 +65,11 @@ export function createScreenSection(actions: ScreenActions): TabSection {
   const stop = button('Stop sharing', 'link', () => actions.screenStop());
   // while a window is shared, pick another without stopping first: the shared one stays in the video until the new one is chosen
   const another = button('Share something else', 'link', () => actions.screenStart());
+  const anotherPhone = button('Share a phone', 'link', () => actions.screenPhone());
   const fileRow = el('div', 'file-row');
   fileRow.append(name);
   const linkRow = el('div', 'file-row between');
-  linkRow.append(another, stop);
+  linkRow.append(another, anotherPhone, stop);
   const live = el('div', 'ready');
   live.hidden = true;
   // the Show button stays in view; the zoom and the size, shape and place are in folds under "What others see"
@@ -86,15 +92,22 @@ export function createScreenSection(actions: ScreenActions): TabSection {
       start.hidden = sharing;
       live.hidden = !sharing;
       folds.classList.toggle('empty', !sharing);
+      const askingWindow = s.asking && s.kind === 'window';
+      const askingPhone = s.asking && s.kind === 'phone';
       share.disabled = s.asking;
-      share.textContent = s.asking ? 'Choose a window in the Chrome box…' : 'Share a window';
+      share.textContent = askingWindow ? 'Choose a window in the Chrome box…' : 'Share a window';
+      sharePhone.disabled = s.asking;
+      sharePhone.textContent = askingPhone ? 'Connecting the phone…' : 'Share an Android phone';
       another.disabled = s.asking;
-      another.textContent = s.asking ? 'Choose in the Chrome box…' : 'Share something else';
-      message.hidden = !s.error;
-      message.textContent = s.error;
+      another.textContent = askingWindow ? 'Choose in the Chrome box…' : 'Share something else';
+      anotherPhone.disabled = s.asking;
+      anotherPhone.textContent = askingPhone ? 'Connecting the phone…' : 'Share a phone';
+      const say = s.error || (s.asking ? s.note : '');
+      message.hidden = !say;
+      message.textContent = say;
       if (!sharing) return;
       if (!section.hidden) zt.draw({ width: s.width, height: s.height, crop: s.crop, source: s.video, live: true });
-      zt.thumb.setAttribute('aria-label', `${s.name || 'The shared window'}. The box shows the part in your video.`);
+      zt.thumb.setAttribute('aria-label', `${s.name || (s.kind === 'phone' ? 'The phone' : 'The shared window')}. The box shows the part in your video.`);
       const focused = focusedIn(section);
       if (focused !== zoom) zoom.value = String(s.zoom);
       if (focused !== size) size.value = String(info.size);
@@ -103,7 +116,7 @@ export function createScreenSection(actions: ScreenActions): TabSection {
       const on = info.visible && info.shown === 'screen';
       main.textContent = on ? 'Hide from my video' : 'Show in my video';
       main.setAttribute('aria-pressed', String(on));
-      name.textContent = s.name || 'Shared window';
+      name.textContent = s.name || (s.kind === 'phone' ? 'Android phone' : 'Shared window');
       name.title = s.name;
     },
     onKey(e) {
