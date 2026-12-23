@@ -374,56 +374,46 @@ check('server: frame() builds the three length forms', frame(1, new Uint8Array(5
 // ------------------------------------------------------------------ the dot a finger puts in the video
 
 {
-  const ASPECT = 16 / 9;
-  const none = { a: { tracked: false, tip: { x: 0, y: 0 } }, b: { tracked: false, tip: { x: 0, y: 0 } } } as never;
-  const laser = new Laser(() => {}, false);
+  const laser = new Laser(false);
   let t = 100000;
   const run = (ms: number): void => {
     const end = t + ms;
     while (t < end) {
       t += 16;
-      laser.update(t, none, false); // the hands are not the laser
+      laser.update(t);
     }
   };
   run(200);
-  check('finger laser: with nobody touching and the hand laser off there is no dot', !laser.drawing() && !laser.info().pointing);
+  check('finger dot: with nobody touching there is no dot', !laser.drawing() && !laser.info().pointing && !laser.isShowing());
   laser.touch(0.3, 0.4, true, t);
   run(160);
   const i = laser.info();
-  check('finger laser: a finger down puts the dot up at once, on the finger, with the hand laser off', laser.drawing() && i.alpha > 0.99 && near(i.x, 0.3) && near(i.y, 0.4) && i.pointing && !i.on);
+  check('finger dot: a finger down puts the dot up at once, on the finger', laser.drawing() && i.alpha > 0.99 && near(i.x, 0.3) && near(i.y, 0.4) && i.pointing);
   laser.touch(0.8, 0.2, true, t);
   run(400);
-  check('finger laser: it follows the finger', near(laser.info().x, 0.8, 0.02) && near(laser.info().y, 0.2, 0.02));
+  check('finger dot: it follows the finger', near(laser.info().x, 0.8, 0.02) && near(laser.info().y, 0.2, 0.02));
+  laser.touch(2, -1, true, t);
+  run(400);
+  check('finger dot: a point outside the picture is held at its edge', near(laser.info().x, 1, 0.02) && near(laser.info().y, 0, 0.02));
+  laser.touch(0.8, 0.2, true, t);
+  run(400);
   laser.touch(0.8, 0.2, false, t);
   run(HOLD_MS - 300);
-  check('finger laser: after the finger lifts the dot stays where it was for a while', laser.drawing() && near(laser.info().x, 0.8, 0.02) && !laser.info().pointing);
+  check('finger dot: after the finger lifts the dot stays where it was for a while', laser.drawing() && near(laser.info().x, 0.8, 0.02) && !laser.info().pointing && laser.isShowing());
   run(900);
-  check('finger laser: and then fades out for good', !laser.drawing());
+  check('finger dot: and then fades out for good, leaving the frame alone', !laser.drawing() && !laser.isShowing());
   laser.touch(0.5, 0.5, true, t);
   run(100);
   laser.touch(0.5, 0.5, false, t);
   laser.touch(0.5, 0.5, false, t);
-  check('finger laser: lifting twice, or lifting with no finger, does nothing odd', laser.info().pointing === false);
-
-  // with the hand laser on and a hand in view, a finger wins while it is down and the hand has the dot again after
-  const both = new Laser(() => {}, false);
-  const hand = { a: { tracked: true, tip: { x: 0.1, y: 0.1 } }, b: { tracked: false, tip: { x: 0, y: 0 } } } as never;
-  let u = 200000;
-  const go = (ms: number, hands: never): void => {
-    const end = u + ms;
-    while (u < end) {
-      u += 16;
-      both.update(u, hands, true);
-    }
-  };
-  go(300, hand);
-  both.touch(0.9, 0.9, true, u);
-  go(300, hand);
-  check('finger laser: with a hand in view too, the finger has the dot while it is down', near(both.info().x, 0.9, 0.03) && near(both.info().y, 0.9, 0.03));
-  both.touch(0.9, 0.9, false, u);
-  go(400, hand);
-  check('finger laser: and the hand has it again afterwards', near(both.info().x, 0.1, 0.03));
-  void ASPECT;
+  check('finger dot: lifting twice, or lifting with no finger, does nothing odd', laser.info().pointing === false);
+  const reduced = new Laser(true);
+  reduced.touch(0.4, 0.4, true, 1000);
+  reduced.update(1016);
+  check('finger dot: with reduced motion it is simply on, with no fade', reduced.info().alpha === 1);
+  reduced.touch(0.4, 0.4, false, 1016);
+  reduced.update(1016 + HOLD_MS + 50);
+  check('finger dot: and simply off', reduced.info().alpha === 0 && !reduced.drawing());
 }
 
 // ------------------------------------------------------------------ what the tab does with the phone

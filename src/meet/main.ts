@@ -8,7 +8,7 @@
 // In presentation mode (presenter.ts) what the main card shows fills the video and the person moves into a small circle or rounded
 // square in a corner, as an online tutor does; the bubble can follow the face (face-model.ts).
 // The hands move the card nearest them (two fingers up) and resize it (both hands pinched) (deck-gestures.ts). In presentation mode one
-// the laser pointer is a red dot in the video that follows the hand, and the hands move no cards while it is on (laser.ts). Everything else (opening a file,
+// the phone remote (remote.ts) can put a red dot in the video, where a finger is held on the phone (laser.ts). Everything else (opening a file,
 // showing and hiding, changing slide, zooming, the card's size and place, snapshots of part of a slide) is the mouse and the
 // keyboard, on the panel (panel.ts, deck-panel.ts).
 //
@@ -93,7 +93,7 @@ import { loadVision } from './vision.ts';
     const cards = [deck, text] as const;
     const anyVisible = (): boolean => deck.visible || text.visible;
     const presenter = new Presenter(() => refresh(), reduce);
-    const laser = new Laser(() => refresh(), reduce);
+    const laser = new Laser(reduce);
     /** The phone remote: the phone shows the slide, and its fingers change it, zoom it and point (remote.ts). */
     const remote = new PhoneRemote({
       target: {
@@ -120,8 +120,6 @@ import { loadVision } from './vision.ts';
     };
     /** "Lock my gestures": the hands do nothing (and are not looked for) until unlocked. */
     let locked = false;
-    /** The laser is up: presentation mode and the laser on. The hands are then the laser and move no card (and "Lock my gestures" does not matter). */
-    const laserLive = (): boolean => laser.on && presenter.on;
     /** Something a hand can move is showing (in presentation mode the main card fills the video, so only the text card). */
     const handsUseful = (): boolean => (deck.visible && !presenter.on) || text.visible;
     const model = new HandModel();
@@ -142,7 +140,7 @@ import { loadVision } from './vision.ts';
     let closed = false;
 
     function applyHands(h: DeckHands): void {
-      if (locked || laserLive()) return;
+      if (locked) return;
       const target = cards[h.card ?? 0] ?? deck;
       if (h.events.includes('resize')) target.beginResize();
       if (h.scale !== undefined) target.resizeFromGrab(h.scale);
@@ -157,7 +155,7 @@ import { loadVision } from './vision.ts';
       rig.tick(now);
       const seen = rig.frame(now);
       applyHands(hands.update(seen, [deck.card(), text.card()]));
-      laser.update(now, seen, laserLive());
+      laser.update(now);
     }
 
     function feed(found: RawHandLike[]): void {
@@ -170,10 +168,9 @@ import { loadVision } from './vision.ts';
 
     /** A small copy of the frame goes to the hand model, a few times a second (more while hands are in view), one at a time. */
     function maybeDetect(p: Pipeline, frame: VideoFrame, now: number): void {
-      const laserOn = laserLive();
-      if (!laserOn && (locked || !handsUseful())) return; // the hands only matter while a card is showing (or while they are the laser)
+      if (locked || !handsUseful()) return; // the hands only matter while a card is showing
       if (!model.ready || detecting || p !== camera.newest()) return;
-      if (now - lastDetect < (laserOn ? 30 : now - handsAt < 1500 ? 66 : 200)) return; // the laser reads as often as the frames come: a dot that trails the finger is the fault to avoid
+      if (now - lastDetect < (now - handsAt < 1500 ? 66 : 200)) return;
       detecting = true;
       lastDetect = now;
       const copy = frame.clone();
@@ -332,7 +329,7 @@ import { loadVision } from './vision.ts';
       screenStart: () => void deck.screen.start(),
       screenPhone: () =>
         void deck.screen.startWith((say) => {
-          if (remote.active()) return Promise.reject(new PhoneError('busy', 'The phone is in use as a remote. Press “Disconnect” on the Phone remote first (under Normal | Presentation), then share the phone here.'));
+          if (remote.active()) return Promise.reject(new PhoneError('busy', 'The phone is in use as a remote. Press “Disconnect” on the Phone remote first (on the Slides tab), then share the phone here.'));
           return openPhone(base, test, say);
         }),
       screenStop: () => {
@@ -374,10 +371,7 @@ import { loadVision } from './vision.ts';
         setOn: (on) => {
           presenter.setOn(on);
           deck.setPresenting(on);
-          if (!on) {
-            laser.setOn(false); // the laser is a presentation tool: back to Normal, the hands are for cards again
-            remote.stop(); // so is the phone remote: it lets the phone go
-          }
+          if (!on) remote.stop(); // the phone remote is a presentation tool: back to Normal, it lets the phone go
         },
         shape: (v) => presenter.setShape(v),
         size: (v) => presenter.setSize(v),
@@ -394,11 +388,6 @@ import { loadVision } from './vision.ts';
             if (phoneOnScreenTab()) return Promise.reject(new PhoneError('busy', 'The phone is shown on the Screen tab. Press “Stop sharing” there first, then press Phone remote.'));
             return openRemote(base, test, say);
           });
-        },
-        laser: (on) => {
-          laser.setOn(on);
-          hands.reset(); // a hold of a card ends: from now on the hands are the laser
-          handMode = 'off';
         },
       },
       close: () => close(),
@@ -422,15 +411,12 @@ import { loadVision } from './vision.ts';
         stateName = 'warn';
         status = 'Waiting for your camera';
         hint = "Turn your camera off and on once with Meet's camera button. The bookmark can only see a camera that Meet starts after it ran.";
-      } else if (laserLive()) {
-        status = model.state === 'ready' ? 'Laser on' : 'Hands loading…';
-        if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the laser cannot follow your hand. The mouse and keys still work.`;
       } else if (handsUseful()) {
         status = locked ? 'Gestures locked' : handMode === 'move' ? 'Moving it' : handMode === 'resize' ? 'Resizing it' : '';
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready' && !status) status = 'Hands loading…';
       }
-      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info(), presenter: presenter.info(), face: { state: face.state, error: face.error }, laser: laser.info(), remote: remote.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info(), presenter: presenter.info(), face: { state: face.state, error: face.error }, remote: remote.info() };
     }
     /** The face model is held only while the bubble follows the face (and presentation mode is on). */
     function keepFaceModel(): void {
@@ -479,7 +465,7 @@ import { loadVision } from './vision.ts';
           hands: handMode,
           locked,
           presenter: presenter.info(),
-          laser: { ...laser.info(), live: laserLive(), shown: laser.isShowing() },
+          laser: { ...laser.info(), shown: laser.isShowing() },
           remote: remote.info(),
           face: { state: face.state, error: face.error, runs: faceRuns, hits: faceHits },
           keys: panel.keysActive(),

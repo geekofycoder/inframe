@@ -7,7 +7,6 @@
 import { icon } from './icons.ts';
 import type { IconName } from './icons.ts';
 import { button, createFold, createZoomThumb, el, focusedIn } from './paste-panel.ts';
-import type { LaserInfo } from './laser.ts';
 import { BUBBLE_MAX, BUBBLE_MIN } from './presenter.ts';
 import type { RemoteInfo } from './remote.ts';
 import type { BubbleShape, Corner, PresenterInfo } from './presenter.ts';
@@ -25,8 +24,6 @@ export interface PresenterActions {
   zoomBy(factor: number, at: { x: number; y: number }): void;
   zoomTo(z: number, at: { x: number; y: number }): void;
   follow(on: boolean): void;
-  /** The laser pointer on or off: while it is on the hands are the laser and move no card. */
-  laser(on: boolean): void;
   /** The phone remote on or off: the phone shows the slide and its fingers change it, zoom it and point. Must be called straight from a click. */
   remote(on: boolean): void;
 }
@@ -62,12 +59,13 @@ export function createModeSwitch(choose: (presentation: boolean) => void): ModeS
   };
 }
 
-export interface LaserRow {
+export interface RemoteRow {
   row: HTMLElement;
-  update(info: LaserInfo, remote: RemoteInfo): void;
+  /** `slides`: a slide file is open (the button is for slides, so it only shows then). */
+  update(remote: RemoteInfo, slides: boolean): void;
 }
 
-/** What the line under the buttons says about the phone remote (empty: nothing to say). */
+/** What the line under the button says about the phone remote (empty: nothing to say). */
 export function remoteSay(r: RemoteInfo): string {
   if (r.state === 'connecting') return r.say || 'Connecting the phone…';
   if (r.state === 'error') return r.say;
@@ -77,46 +75,35 @@ export function remoteSay(r: RemoteInfo): string {
 }
 
 /**
- * The line under the mode switch while presenting: two switches side by side, "Laser pointer" and "Phone remote". Laser pointer: the hands
- * stop moving cards, and a red dot comes up in the video and follows your hand. Phone remote: the phone, on a USB cable, shows the slide
- * and its fingers change it, zoom it and point (the button then says Disconnect; the line under it names the phone, as a long name would not
- * fit a button). What is going on, and what went wrong, is one quiet line each under the buttons, only while there is something to say.
+ * "Phone remote", on the Slides tab while presenting and a slide file is open: the phone, on a USB cable, shows the slide and its fingers
+ * change it, zoom it and point. One button; once connected it says Disconnect (a long phone name would not fit a button, so the line under
+ * it names the phone). What is going on, and what went wrong, is one quiet line, only while there is something to say.
  */
-export function createLaserRow(actions: Pick<PresenterActions, 'laser' | 'remote'>): LaserRow {
-  let on = false;
+export function createRemoteRow(actions: Pick<PresenterActions, 'remote'>): RemoteRow {
   let remoteOn = false;
-  const toggle = button('Laser pointer', 'small', () => actions.laser(!on));
-  toggle.title = "A red dot in the video follows your hand, whatever your fingers are doing. In Meet's own picture of you, which is a mirror, it sits on your fingertip.";
-  const remote = button('Phone remote', 'small remote', () => actions.remote(!remoteOn));
-  remote.title = 'Use your phone, on a USB cable, as a remote: it shows the slide, a flick changes it, a pinch zooms, and a finger held down is the laser.';
-  const line = el('div', 'laser-line');
-  line.append(toggle, remote);
-  const note = el('p', 'note');
+  const remote = button('Phone remote', 'small wide remote', () => actions.remote(!remoteOn));
+  const idle = 'Use your phone, on a USB cable, as a remote: it shows the slide, a flick changes it, a pinch zooms, and a finger held down is a red dot in the video.';
+  remote.title = idle;
+  const note = el('p', 'note remote-note');
   note.setAttribute('role', 'status');
   note.setAttribute('aria-live', 'polite');
-  note.textContent = 'Your hand moves the dot. Gestures are locked while this is on.';
-  const remoteNote = el('p', 'note remote-note');
-  remoteNote.setAttribute('role', 'status');
-  remoteNote.setAttribute('aria-live', 'polite');
-  remoteNote.hidden = true;
-  const row = el('div', 'laser presenting-only');
-  row.append(line, note, remoteNote);
+  note.hidden = true;
+  const row = el('div', 'deck-remote presenting-only');
+  row.hidden = true;
+  row.append(remote, note);
   return {
     row,
-    update(info, r) {
-      on = info.on;
-      toggle.setAttribute('aria-pressed', String(info.on));
-      toggle.classList.toggle('on', info.on);
-      note.hidden = !info.on;
+    update(r, slides) {
+      row.hidden = !slides && r.state !== 'on'; // a connected remote can always be disconnected, even if the file was closed
       remoteOn = r.state === 'on' || r.state === 'connecting';
       remote.setAttribute('aria-pressed', String(r.state === 'on'));
       remote.classList.toggle('on', r.state === 'on');
       remote.textContent = r.state === 'on' ? 'Disconnect' : r.state === 'connecting' ? 'Connecting…' : 'Phone remote';
-      remote.title = r.state === 'on' ? 'Disconnect the phone remote.' : r.state === 'connecting' ? 'Press again to cancel.' : 'Use your phone, on a USB cable, as a remote: it shows the slide, a flick changes it, a pinch zooms, and a finger held down is the laser.';
+      remote.title = r.state === 'on' ? 'Disconnect the phone remote.' : r.state === 'connecting' ? 'Press again to cancel.' : idle;
       const say = remoteSay(r);
-      remoteNote.hidden = !say;
-      remoteNote.textContent = say;
-      remoteNote.classList.toggle('bad', r.state === 'error');
+      note.hidden = !say;
+      note.textContent = say;
+      note.classList.toggle('bad', r.state === 'error');
     },
   };
 }

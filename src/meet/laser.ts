@@ -1,29 +1,18 @@
-// The laser pointer, for presentation mode. Press "Laser pointer": the hands stop moving cards (the hands are the laser now) and a
-// red dot comes up in the video. It follows your hand: the dot is at the tip of your index finger, whatever the hand is doing
-// (pointing, open, a fist), so it does not wait for a pose and does not drop when the other fingers curl. Plain state and maths
-// here, drawing in `draw`, so the offline checks can run it (scripts/check-laser.mts). The hands' readings come in from
-// hands/rig.ts; the camera and the model are main.ts's.
+// The red dot of the phone remote: a finger pressed and held on the phone's picture of the slide is a red dot in the video, at the same
+// place of the slide (remote.ts, remote-gestures.ts). Plain state and maths here, drawing in `draw`, so the offline checks can run it
+// (scripts/check-remote.mts). (There used to be a hand-driven laser pointer button as well; it was taken out on 23 Dec 2026 at the user's request.)
 //
-// Where it goes. The dot is drawn in the video that is sent, at the fingertip's own place in the camera's picture. The picture
-// Meet shows you of yourself is a mirror of that video, so in it the dot sits on your fingertip and moves with your hand; everyone
-// else sees the video the right way round, with the dot on the same part of the slide. One mapping, no setting.
-//
-// It stays up while a hand is in view and for a few seconds after (so a hand that drops out for a moment does not lose it), then
-// fades out, and comes back at the fingertip when a hand does.
+// The dot is where the finger is while it is down, glides to each new place so it is smooth between the phone's touch events, stays where
+// the finger was lifted for HOLD_MS, then fades out for good (so the frame is left alone again a moment after it is let go).
 
-import type { GestureFrame, HandIn } from '../hands/types.ts';
-
-/** The dot stays this long where it was after the last hand was seen (also how long it shows at the middle when first turned on). */
+/** The dot stays this long where it was after the finger lifts. */
 export const HOLD_MS = 2500;
-/** The dot glides to each new reading over about half the time between readings (so it is smooth between them and never far behind), within these limits. */
-export const GLIDE_MIN_MS = 18;
-export const GLIDE_MAX_MS = 55;
+/** The dot glides to each new place over about this long (the phone sends touches about 60 times a second). */
+const GLIDE_MS = 30;
 const FADE_IN_MS = 80;
 const FADE_OUT_MS = 220;
 
 export interface LaserInfo {
-  /** The person's switch: the hands are the laser (and nothing else) while it is on. */
-  on: boolean;
   /** The dot is up (or fading out). */
   showing: boolean;
   /** Where the dot is in the sent video, as shares of its width and height. */
@@ -31,48 +20,28 @@ export interface LaserInfo {
   y: number;
   /** 0 to 1. */
   alpha: number;
-  /** A finger on the phone remote is holding the dot up (or has just let go of it). */
+  /** A finger on the phone remote is holding the dot up. */
   pointing: boolean;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 
 export class Laser {
-  /** Off at first: the hands are for cards until the person asks for the laser. */
-  on = false;
-  private lastSeen = -Infinity;
-  private lastTip: { x: number; y: number } | null = null;
+  /** The phone remote's finger: where it is in the video (shares of the frame's width and height) while it is down. */
+  private finger: { x: number; y: number } | null = null;
+  private fingerLift = -Infinity;
   private target = { x: 0.5, y: 0.5 };
   private at = { x: 0.5, y: 0.5 };
   private alpha = 0;
   private wanted = false;
-  private wasLive = false;
-  /** The phone remote's finger: where it is in the video (shares of the frame's width and height) while it is down. */
-  private finger: { x: number; y: number } | null = null;
-  private fingerLift = -Infinity;
   private last = 0;
-  /** How far apart the tracker's readings are, learnt as they come (milliseconds). */
-  private gap = 66;
-  private lastRead = 0;
   private reduce: boolean;
-  private onChange: () => void;
 
-  constructor(onChange: () => void, reduceMotion: boolean) {
-    this.onChange = onChange;
+  constructor(reduceMotion: boolean) {
     this.reduce = reduceMotion;
   }
 
-  setOn(on: boolean): void {
-    if (on === this.on) return;
-    this.on = on;
-    this.onChange();
-  }
-
-  /**
-   * The phone remote's finger: down at this place in the video (shares of its width and height), or lifted. It works whether or not the
-   * hands are the laser, and it never starts the hand model: the dot is the finger's alone while it is down, and stays where it was
-   * let go for HOLD_MS, as it does for a hand.
-   */
+  /** The finger: down at this place in the video (shares of its width and height), or lifted. It never starts the hand model. */
   touch(x: number, y: number, down: boolean, now: number): void {
     if (down) this.finger = { x: clamp01(x), y: clamp01(y) };
     else if (this.finger) {
@@ -81,56 +50,16 @@ export class Laser {
     }
   }
 
-  /** The finger is down, or let go less than HOLD_MS ago. */
-  private fingerActive(now: number): boolean {
-    return this.finger !== null || now - this.fingerLift <= HOLD_MS;
-  }
-
-  /**
-   * Call every drawn frame. `live` says the dot may be up at all: the laser is on and presentation mode is. The hands are as the
-   * rig has them.
-   */
-  update(now: number, hands: Pick<GestureFrame, 'a' | 'b'> & { readAt?: number }, live: boolean): void {
+  /** Call every drawn frame. */
+  update(now: number): void {
     const dt = this.last ? Math.min(100, now - this.last) : 16;
     this.last = now;
-    const finger = this.fingerActive(now);
-    const active = live || finger;
-    if (!active) {
-      this.wasLive = false;
-      this.lastSeen = -Infinity;
-      this.lastTip = null;
-      this.target = { x: 0.5, y: 0.5 };
-    } else {
-      if (!this.wasLive) {
-        this.wasLive = true;
-        this.lastSeen = now; // turned on: the dot comes up at the middle, so the person sees it is on, and goes to the hand when it is in view
-        this.at = { ...this.target };
-      }
-      if (this.finger) {
-        // a finger on the phone remote is the dot, whatever the hands are doing
-        this.target = { ...this.finger };
-        this.lastSeen = now;
-        if (this.alpha < 0.01) this.at = { ...this.target };
-      }
-      const tracked = live && !this.finger ? [hands.a, hands.b].filter((h: HandIn) => h.tracked) : [];
-      if (tracked.length) {
-        // two hands in view: the one nearest where the dot was keeps it (the tracker may swap which it calls left and right)
-        const last = this.lastTip;
-        const use = last && tracked.length > 1 ? tracked.reduce((best, h) => (Math.hypot(h.tip.x - last.x, h.tip.y - last.y) < Math.hypot(best.tip.x - last.x, best.tip.y - last.y) ? h : best)) : tracked[0];
-        this.lastTip = { x: use.tip.x, y: use.tip.y };
-        this.target = { x: clamp01(use.tip.x), y: clamp01(use.tip.y) };
-        this.lastSeen = now;
-      }
-    }
-    if (hands.readAt !== undefined && hands.readAt !== this.lastRead) {
-      if (this.lastRead > 0 && hands.readAt - this.lastRead < 500) this.gap += (hands.readAt - this.lastRead - this.gap) * 0.25;
-      this.lastRead = hands.readAt;
-    }
-    this.wanted = active && now - this.lastSeen <= HOLD_MS;
-    // the dot's own place: where the finger is when it appears, then it follows
+    if (this.finger) this.target = { ...this.finger };
+    this.wanted = this.finger !== null || now - this.fingerLift <= HOLD_MS;
+    // where the dot appears: on the finger, then it follows
     if (this.alpha < 0.01 && this.wanted) this.at = { ...this.target };
     else {
-      const k = 1 - Math.exp(-dt / Math.max(GLIDE_MIN_MS, Math.min(GLIDE_MAX_MS, this.gap * 0.45)));
+      const k = 1 - Math.exp(-dt / GLIDE_MS);
       this.at = { x: this.at.x + (this.target.x - this.at.x) * k, y: this.at.y + (this.target.y - this.at.y) * k };
     }
     // a straight fade of a fixed length, so the dot is really gone (and the frame left alone) a moment after it is let go
@@ -149,7 +78,7 @@ export class Laser {
   }
 
   info(): LaserInfo {
-    return { on: this.on, showing: this.alpha > 0.004, x: this.at.x, y: this.at.y, alpha: this.alpha, pointing: this.finger !== null };
+    return { showing: this.alpha > 0.004, x: this.at.x, y: this.at.y, alpha: this.alpha, pointing: this.finger !== null };
   }
 
   /** The red dot with a soft glow and a thin white ring, so it reads on a white slide, a red one and the dark bars. */

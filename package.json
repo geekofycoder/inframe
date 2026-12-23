@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build && vite build -c vite.meet.config.ts && node scripts/build-helper.mjs && node scripts/build-phone.mjs",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts && node scripts/check-presenter.mts && node scripts/check-laser.mts && node scripts/check-terminal.mts && node scripts/check-phone.mts && node scripts/check-remote.mts && node scripts/check-helper-package.mts",
+    "test": "node scripts/check-hands.mts && node scripts/check-bookmarklet.mts && node scripts/check-sheet.mts && node scripts/check-clip.mts && node scripts/check-shape.mts && node scripts/check-presenter.mts && node scripts/check-terminal.mts && node scripts/check-phone.mts && node scripts/check-remote.mts && node scripts/check-helper-package.mts",
     "test:browser": "node scripts/browser-check.mjs",
     "test:live": "SITE_URL=https://geekofycoder.github.io/inframe node scripts/browser-check.mjs",
     "test:live:dev": "SITE_URL=https://geekofycoder.github.io/inframe/dev node scripts/browser-check.mjs",
