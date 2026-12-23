@@ -22,6 +22,7 @@ import type { Rect, Slide } from '../sheet/types.ts';
 import { decodePicture, PictureError } from './clip.ts';
 import type { Level } from './clip.ts';
 import { clampCenter, mirroredBox, paintCard, paintSource, roundRect } from './card-draw.ts';
+import type { RemoteView } from './remote-protocol.ts';
 import { clampRect, clampShape, fitRect, reshape, zoomOf, zoomRect } from './shape.ts';
 import { ScreenShare } from './screen.ts';
 import type { ScreenInfo } from './screen.ts';
@@ -732,6 +733,28 @@ export class Deck {
   zoom(): number {
     const s = this.slides[this.index];
     return s ? zoomOf(this.target, s.width, s.height) : 1;
+  }
+
+  /** What the phone remote shows: the current slide, and the part of it that is going into the video. Null unless slides are what the card shows. */
+  remoteView(): RemoteView | null {
+    const s = this.slides[this.index];
+    if (!s || this.source !== 'slides') return null;
+    return { key: `${this.file}|${this.bytes}|${this.index}`, index: this.index, count: this.slides.length, name: s.name, w: s.width, h: s.height, crop: { ...this.target }, canZoom: this.mode === 'entire' };
+  }
+
+  /** A slide's picture for the phone: the biggest one that is at most `maxWidth` wide (else the smallest there is). */
+  async remoteBitmap(index: number, maxWidth: number): Promise<ImageBitmap | null> {
+    const r = await this.ensure(index);
+    if (!r) return null;
+    return (r.levels.find((l) => l.bitmap.width <= maxWidth) ?? r.levels[r.levels.length - 1]).bitmap;
+  }
+
+  /** Where a point of the card (shares across and down it) is in the video frame (shares of the frame), or null when the card is not drawn. */
+  spotAt(u: number, v: number): { x: number; y: number } | null {
+    const c = this.lastCard;
+    const f = this.frameSize;
+    if (!c || !f || this.alpha < 0.5) return null;
+    return { x: (c.x + u * c.w) / f.w, y: (c.y + v * c.h) / f.h };
   }
 
   private clamp(r: Rect): Rect {

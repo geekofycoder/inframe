@@ -20,6 +20,7 @@ import { createFold, createPictureSection, createTextSection } from './paste-pan
 import { createLaserRow, createModeSwitch, createPresenterSection } from './presenter-panel.ts';
 import type { FaceStatus, PresenterActions } from './presenter-panel.ts';
 import type { LaserInfo } from './laser.ts';
+import type { RemoteInfo } from './remote.ts';
 import type { PresenterInfo } from './presenter.ts';
 import { createScreenSection } from './screen-panel.ts';
 import type { ScreenActions } from './screen-panel.ts';
@@ -42,6 +43,8 @@ export interface PanelInfo {
   face: FaceStatus;
   /** The finger laser pointer (presentation mode). */
   laser: LaserInfo;
+  /** The phone remote (presentation mode). */
+  remote: RemoteInfo;
 }
 
 /** The text card: the Text tab's controls, and the preview's drag and scroll. */
@@ -597,7 +600,7 @@ export function createPanel(actions: PanelActions): Panel {
       tabs.get('you')!.button.hidden = !info.presenter.on;
       if (!info.presenter.on && tab === 'you') setTab('text'); // closed by another way (the tool restarted)
       you.update(info.presenter, info.face);
-      laserRow.update(info.laser);
+      laserRow.update(info.laser, info.remote);
       deck.update(info.deck);
       text.update({ text: info.text.text, on: info.text.visible, place: info.text.place, vplace: info.text.vplace });
       picture.update(info.deck);
@@ -677,9 +680,9 @@ const CSS = `
   .panel[data-mode="presentation"] .normal-only { display: none !important; }
   .panel:not([data-mode="presentation"]) .presenting-only { display: none !important; }
   .laser { display: grid; gap: 6px; }
-  .laser-line { display: flex; gap: 6px; }
-  .laser-line .small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .laser-line .small:first-child { flex: 1 1 0; }
+  .laser-line { display: flex; flex-wrap: wrap; gap: 6px; }
+  .laser-line .small { flex: 1 1 auto; white-space: nowrap; } /* side by side while both labels fit whole; one above the other (never a cut label) when the text is bigger */
+  .remote-note.bad { color: var(--danger); }
   .laser-line .small[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 
   .deck, .ready, .view { display: grid; gap: 12px; }

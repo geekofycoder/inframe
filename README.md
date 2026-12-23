@@ -155,6 +155,22 @@ as an online tutor does. A fifth tab, **You**, appears and opens.
   the fingertip's own place in the camera's picture: Meet shows you a mirror of that, so in Meet's picture of you the dot sits on your
   fingertip, and everyone else sees it on the same part of the slide. One mapping, no setting. Not measured on real hands (the
   tracker's own delay, about 50 to 100 ms, is on top of the dot's own small lag, which the offline checks measure).
+- **Phone remote** (dev branch; a button beside Laser pointer, off at first): an Android phone on a USB cable shows the slide and its fingers
+  drive it. Press it, choose the phone in Chrome's box (the click is the one that opens it), tap Allow on the phone, and the phone's own
+  browser opens a page the tab serves over the cable (`adb reverse` makes a port on the phone lead back to the tab; no server outside the
+  two, nothing installed on the phone; the address carries a random token, the Host and Origin must be the phone's own loopback address,
+  and one page is served at a time). The page (`remote-page.ts`) shows the part of the slide that is going into the video (the slide's
+  picture, a 1600 pixel JPEG, is sent once per slide; the part shown, the slide's number and name are sent when they change). **Fingers**
+  (`remote-gestures.ts`, plain maths, checked offline): a quick flick across = next or previous slide; two fingers = pinch to zoom about
+  the point between them and drag to move (whole slides only: a saved part from Specific mode does not zoom, and the page says so); two
+  quick taps = the whole slide; a finger pressed and held for 0.22 s = the laser (a swipe never shows the dot, because a finger that
+  moves before the hold is a swipe), with a ring under the finger on the phone. The dot is where the finger is on the phone's picture,
+  mapped onto the slide in the video through the card's drawn box, with the hand laser off and without starting the hand model (`Laser.touch`);
+  it stays 2.5 s where it was lifted, like the hand. The phone is used by one thing at a time: Phone remote says so in plain words when the
+  Screen tab has it, and the Screen tab says so when the remote has it. Leaving Presentation or closing the tool lets the phone go; Disconnect
+  is the same button (it then says Disconnect, and the line under it names the phone: a long phone name would not fit a button; if the
+  two buttons cannot both fit whole, as with Meet's wider font, they go one above the other and no label is ever cut). **Not known** (needs a real phone): Chrome's USB box on a real Mac, `adb reverse` on a real
+  adbd, which browser `am start` opens (and whether a chooser asks), the screen wake lock, and how fast a flick, a pinch and the dot feel.
 - Size, Shape and Place do not apply in Presentation (the picture fills the video), so those rows go; Zoom stays. The card's shape
   you chose in Normal comes back when you do. The hands no longer move the main card (there is none to move); the text card still
   works, over the presentation (unless the laser is on). The Slides, Picture and Screen tabs work as before.
@@ -219,7 +235,7 @@ there; in the sent video the card is on the other side, and its writing reads th
 npm install
 npm run dev            # http://localhost:5173/  (and /dev/slides.html draws every slide of a file, for checking rendering)
 npm run build          # the page, then meet.js, then the helper package (dist/inframe-terminal-<version>.tgz, which the site serves)
-npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble, the laser, the terminal in your video and its helper package
+npm test               # offline: the hands, the bookmark, reading Excel and PowerPoint, the card's shape, the presenter bubble, the laser, the phone remote (check-remote.mts), the terminal in your video and its helper package
 npm run test:browser   # Chrome with a test camera: the page, and the whole tool on a stand-in for Meet
 npm run test:live      # the same against the published site
 npm run sample         # rebuild the two samples (Python with XlsxWriter, python-pptx and Pillow; the built files are committed)

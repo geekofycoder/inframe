@@ -32,9 +32,11 @@ import type { FacePoint } from './face-model.ts';
 import { HandModel } from './hand-model.ts';
 import { Laser } from './laser.ts';
 import { createPanel } from './panel.ts';
-import { openPhone } from './phone.ts';
+import { openPhone, openRemote } from './phone.ts';
+import { PhoneError } from './phone-video.ts';
 import type { Panel, PanelInfo } from './panel.ts';
 import { Presenter } from './presenter.ts';
+import { PHONE_PICTURE_WIDTH, PhoneRemote } from './remote.ts';
 import { loadVision } from './vision.ts';
 
 (() => {
@@ -92,6 +94,30 @@ import { loadVision } from './vision.ts';
     const anyVisible = (): boolean => deck.visible || text.visible;
     const presenter = new Presenter(() => refresh(), reduce);
     const laser = new Laser(() => refresh(), reduce);
+    /** The phone remote: the phone shows the slide, and its fingers change it, zoom it and point (remote.ts). */
+    const remote = new PhoneRemote({
+      target: {
+        view: () => deck.remoteView(),
+        bitmap: (i) => deck.remoteBitmap(i, PHONE_PICTURE_WIDTH),
+        next: () => deck.next(),
+        prev: () => deck.prev(),
+        home: () => deck.home(),
+        zoomBy: (f, at) => deck.zoomBy(f, at),
+        panBy: (dx, dy) => deck.panBy(dx, dy),
+        // a finger on the phone's picture of the slide is a point on the slide in the video; the hand model is not involved
+        point: (u, v, down) => {
+          const spot = down ? deck.spotAt(u, v) : null;
+          if (spot) laser.touch(spot.x, spot.y, true, performance.now());
+          else laser.touch(0, 0, false, performance.now());
+        },
+      },
+      changed: () => refresh(),
+    });
+    /** The phone is on the Screen tab (shared, or being connected): the remote cannot have it too. */
+    const phoneOnScreenTab = (): boolean => {
+      const s = deck.screen.info();
+      return s.kind === 'phone' && (s.state === 'live' || s.asking);
+    };
     /** "Lock my gestures": the hands do nothing (and are not looked for) until unlocked. */
     let locked = false;
     /** The laser is up: presentation mode and the laser on. The hands are then the laser and move no card (and "Lock my gestures" does not matter). */
@@ -304,7 +330,11 @@ import { loadVision } from './vision.ts';
       openPicture: (blob, name) => void deck.openPicture(blob, name),
       togglePicture: () => deck.toggle('picture'),
       screenStart: () => void deck.screen.start(),
-      screenPhone: () => void deck.screen.startWith((say) => openPhone(base, test, say)),
+      screenPhone: () =>
+        void deck.screen.startWith((say) => {
+          if (remote.active()) return Promise.reject(new PhoneError('busy', 'The phone is in use as a remote. Press “Disconnect” on the Phone remote first (under Normal | Presentation), then share the phone here.'));
+          return openPhone(base, test, say);
+        }),
       screenStop: () => {
         deck.screen.stop();
         deck.hideIf('screen');
@@ -344,7 +374,10 @@ import { loadVision } from './vision.ts';
         setOn: (on) => {
           presenter.setOn(on);
           deck.setPresenting(on);
-          if (!on) laser.setOn(false); // the laser is a presentation tool: back to Normal, the hands are for cards again
+          if (!on) {
+            laser.setOn(false); // the laser is a presentation tool: back to Normal, the hands are for cards again
+            remote.stop(); // so is the phone remote: it lets the phone go
+          }
         },
         shape: (v) => presenter.setShape(v),
         size: (v) => presenter.setSize(v),
@@ -354,6 +387,14 @@ import { loadVision } from './vision.ts';
         zoomBy: (f, at) => presenter.cropZoomBy(f, at),
         zoomTo: (z, at) => presenter.cropZoomTo(z, at),
         follow: (on) => presenter.setFollow(on), // the face model loads and goes by itself (keepFaceModel)
+        remote: (on) => {
+          if (!on) return remote.stop();
+          // called in the click: the USB box is asked for first (phone.ts), so nothing before it may wait
+          void remote.start((say) => {
+            if (phoneOnScreenTab()) return Promise.reject(new PhoneError('busy', 'The phone is shown on the Screen tab. Press “Stop sharing” there first, then press Phone remote.'));
+            return openRemote(base, test, say);
+          });
+        },
         laser: (on) => {
           laser.setOn(on);
           hands.reset(); // a hold of a card ends: from now on the hands are the laser
@@ -389,7 +430,7 @@ import { loadVision } from './vision.ts';
         if (model.state === 'error') hint = `The hand model did not load (${model.error}), so the hands cannot move it. The mouse and keys still work.`;
         else if (model.state !== 'ready' && !status) status = 'Hands loading…';
       }
-      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info(), presenter: presenter.info(), face: { state: face.state, error: face.error }, laser: laser.info() };
+      return { state: stateName, status, hint, locked, deck: deck.info(), text: text.info(), presenter: presenter.info(), face: { state: face.state, error: face.error }, laser: laser.info(), remote: remote.info() };
     }
     /** The face model is held only while the bubble follows the face (and presentation mode is on). */
     function keepFaceModel(): void {
@@ -400,6 +441,7 @@ import { loadVision } from './vision.ts';
     function refresh(): void {
       if (closed) return;
       keepFaceModel();
+      remote.sync(); // the phone is shown what is going into the video, as it changes
       panel.update(info());
     }
     const timer = window.setInterval(refresh, 700);
@@ -411,6 +453,7 @@ import { loadVision } from './vision.ts';
       closed = true;
       if (session === me) session = null; // from the next frame on, the camera's frames go through untouched
       window.clearInterval(timer);
+      remote.stop(); // lets the phone go, and the finger's dot
       deck.dispose();
       text.dispose();
       model.close();
@@ -437,6 +480,7 @@ import { loadVision } from './vision.ts';
           locked,
           presenter: presenter.info(),
           laser: { ...laser.info(), live: laserLive(), shown: laser.isShowing() },
+          remote: remote.info(),
           face: { state: face.state, error: face.error, runs: faceRuns, hits: faceHits },
           keys: panel.keysActive(),
           deck: {

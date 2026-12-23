@@ -8,6 +8,8 @@
 // SITE_URL runs it against a published copy. SHOTS saves screenshots. CHROME is the path to Chrome.
 import { chromium } from 'playwright-core';
 import http from 'node:http';
+import net from 'node:net';
+import { Readable, Writable } from 'node:stream';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -969,6 +971,36 @@ try {
       };
     };
   });
+  // the phone remote's stand-in for the USB side: the same RemoteLink phone-usb.ts gives, with the cable left out. What the tab sends is
+  // recorded (window.remoteSent) and handed to the suite's own server (__remoteOut and friends), which a real phone page is connected to.
+  const installFakeRemote = () => p.evaluate(() => {
+    window.remoteSent = [];
+    window.remoteClosed = 0;
+    window.remoteHandlers = null;
+    window.remoteSay = [];
+    window.remoteActive = null;
+    let unplug;
+    const gone = new Promise((r) => { unplug = r; });
+    window.remoteUnplug = () => unplug();
+    window.__inframeRemoteTest = async (say) => {
+      window.remoteActive = navigator.userActivation.isActive;
+      window.remoteSay.push('hook');
+      say('Fake phone: connecting…');
+      return {
+        name: window.remoteName || 'Test phone',
+        listen: (h) => { window.remoteHandlers = h; },
+        send: (t) => { window.remoteSent.push(t); window.__remoteOut?.(t); },
+        sendPicture: (b) => {
+          window.remoteSent.push('bytes:' + b.length);
+          let s = '';
+          for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+          window.__remotePic?.(btoa(s));
+        },
+        disconnected: gone,
+        close: async () => { window.remoteClosed++; window.__remoteClose?.(); },
+      };
+    };
+  });
   const phoneText = () => sr((r) => [...r.querySelectorAll('.deck > .hint')].map((h) => h.textContent).join(' '));
   const screenDrop = (r) => [...r.querySelectorAll('.drop')].find((d) => /Share a window/.test(d.textContent));
   await clickText('Screen');
@@ -1527,6 +1559,196 @@ try {
   check('mode: the handles on the preview are back', await waitFor(p, (id) => document.getElementById(id)?.shadowRoot?.querySelector('.handles')?.hidden === false, PANEL, 3000));
   await clickText('Stop sharing');
   await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  await clickText('Slides');
+  await clickText('Show in my video');
+  await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG);
+
+  // ---- the phone remote. A real phone page (the page the phone is given, from the BUILT phone-usb.mjs, served by the real server on a real
+  // TCP port) is opened in a touch browser, and real touches (a flick, a pinch, a held finger) drive the real tab. Only the USB cable between
+  // them is a stand-in. What only a real phone proves: Chrome's USB box, adb reverse on a real adbd, `am start`, the wake lock, how fast it is.
+  await installFakeRemote();
+  const phoneUsb = await import(new URL('../dist/phone-usb.mjs', import.meta.url).href);
+  const RTOKEN = 'c0ffee00c0ffee00c0ffee00c0ffee00';
+  let rs = null;
+  const rtcp = net.createServer((sock) => {
+    sock.on('error', () => {});
+    if (rs) void rs.handle({ readable: Readable.toWeb(sock), writable: Writable.toWeb(sock) });
+    else sock.destroy();
+  });
+  const rport = await listen(rtcp);
+  const RURL = `http://127.0.0.1:${rport}/r/${RTOKEN}`;
+  const newRemoteServer = () => {
+    rs = new phoneUsb.RemoteServer(RTOKEN, phoneUsb.remotePage());
+    rs.setPort(rport);
+    rs.onMessage = (t) => p.evaluate((t) => window.remoteHandlers?.message(t), t).catch(() => {});
+    rs.onPage = (c) => p.evaluate((c) => window.remoteHandlers?.page(c), c).catch(() => {});
+  };
+  await p.exposeFunction('__remoteOut', (t) => rs?.send(t));
+  await p.exposeFunction('__remotePic', (b64) => rs?.sendBinary(Buffer.from(b64, 'base64')));
+  await p.exposeFunction('__remoteClose', () => void rs?.close());
+  const remoteInfo = async () => (await debug()).remote;
+  const remoteButton = () => sr((r) => { const b = [...r.querySelectorAll('.laser button')].find((x) => x.classList.contains('remote')); return b ? { text: b.textContent, pressed: b.getAttribute('aria-pressed'), shown: b.offsetParent !== null } : null; });
+  const pressRemote = () => sr((r) => { const b = [...r.querySelectorAll('.laser button')].find((x) => x.classList.contains('remote')); b?.click(); return !!b; });
+  const remoteNote = () => sr((r) => { const n = r.querySelector('.laser .remote-note'); return n && !n.hidden ? n.textContent : ''; });
+  /** The labels on the laser line that are cut off (their text is wider than the button), and whether the panel scrolls sideways. */
+  const cutLabels = () => sr((r) => [...r.querySelectorAll('.laser-line button')].filter((b) => b.offsetParent !== null && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent));
+  const sideways = () => sr((r) => { const pn = r.querySelector('.panel'); return pn.scrollWidth > pn.clientWidth + 1; });
+  const stress = (on) => sr((r, on) => { r.querySelector('#stress')?.remove(); if (on) { const st = document.createElement('style'); st.id = 'stress'; st.textContent = '.tab, .seg, .small, .main, .link, .note, .hint, .field > span, .drop-title, .drop-text { font-size: 17px !important; }'; r.append(st); } }, on);
+  const REMOTE_NAME = 'Samsung Galaxy S24 Ultra 5G';
+  await p.evaluate((n) => { window.remoteName = n; }, REMOTE_NAME);
+
+  await clickText('Presentation');
+  await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG);
+  await p.waitForTimeout(600);
+  const r_tabsBefore = await tabsShown();
+  check('remote: in presentation mode the laser line has one more button, "Phone remote", beside "Laser pointer"; there is no new tab and nothing to say yet', JSON.stringify((await remoteButton())) === JSON.stringify({ text: 'Phone remote', pressed: 'false', shown: true }) && (await sr((r) => [...r.querySelectorAll('.laser button')].map((b) => b.textContent).join())) === 'Laser pointer,Phone remote' && (await remoteNote()) === '' && /Laser pointer/.test(await sr((r) => r.querySelector('.laser').textContent)));
+  check('remote: and the panel still fits (nothing pushed it sideways), with no label cut off on the line', !(await sideways()) && (await cutLabels()).length === 0, JSON.stringify(await cutLabels()));
+  await stress(true);
+  check('remote: also with the text a third bigger (Meet\'s wider font): no label is cut off (the buttons go one above the other if they must) and nothing is pushed sideways', !(await sideways()) && (await cutLabels()).length === 0, JSON.stringify(await cutLabels()));
+  await stress(false);
+
+  newRemoteServer();
+  await pressRemote();
+  check('remote: pressing it asks for the phone in the click itself (Chrome\'s USB box needs that), and connects', await waitFor(p, (k) => window[k]?.().remote.state === 'on', DEBUG, 8000) && (await p.evaluate(() => window.remoteActive)) === true && (await remoteInfo()).name === REMOTE_NAME);
+  check('remote: the button now says Disconnect (a long phone name would not fit a button), and the note under it names the phone and says it is opening', JSON.stringify(await remoteButton()) === JSON.stringify({ text: 'Disconnect', pressed: 'true', shown: true }) && (await remoteNote()).includes(`Opening the remote on ${REMOTE_NAME}`));
+  check('remote: with a long phone name nothing is cut off and nothing is pushed sideways, also with the text a third bigger', !(await sideways()) && (await cutLabels()).length === 0 && await (async () => { await stress(true); const ok = !(await sideways()) && (await cutLabels()).length === 0; await stress(false); return ok; })());
+  check('remote: connecting changed nothing else in the panel (same tabs)', (await tabsShown()) === r_tabsBefore);
+  check('remote: the phone code is not asked to share its screen (nothing started on the Screen tab)', (await scr()).state === 'idle' || (await scr()).kind !== 'phone');
+
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const rph = await phoneCtx.newPage();
+  const r_cdp = await phoneCtx.newCDPSession(rph);
+  const r_touch = (type, ...points) => r_cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const r_swipe = async (x0, x1, y = 420) => {
+    await r_touch('touchStart', [x0, y]);
+    for (let i = 1; i <= 6; i++) { await r_touch('touchMove', [x0 + ((x1 - x0) * i) / 6, y + i]); await rph.waitForTimeout(12); }
+    await r_touch('touchEnd');
+  };
+  const phView = () => rph.evaluate(() => { const v = document.getElementById('view'); const r = v.getBoundingClientRect(); const img = document.getElementById('img'); return { hidden: v.hidden, x: r.left, y: r.top, w: r.width, h: r.height, loaded: img.naturalWidth > 0, transform: img.style.transform, count: document.getElementById('count').textContent, msg: document.getElementById('msg').hidden ? '' : document.getElementById('msg').textContent, dot: !document.getElementById('dot').hidden }; });
+  const r_scale = (t) => Number(/scale\(([\d.e+-]+)\)/.exec(t)?.[1] ?? 0);
+  const r_slideCount = (await dbg()).slides.length;
+
+  const r_bad404 = await Promise.all([fetch(`http://127.0.0.1:${rport}/r/ffffffffffffffffffffffffffffffff`), fetch(`http://127.0.0.1:${rport}/`)]).then((rs2) => rs2.map((r) => r.status));
+  check('remote: a request without the token (or with a wrong one) gets a 404 from the server on the phone\'s port', r_bad404.join() === '404,404');
+  await rph.goto(RURL);
+  check('remote: the phone page opens and shows the slide that is going into the video (its picture arrived and is fitted to the phone)', await rph.waitForFunction(() => { const v = document.getElementById('view'); return !v.hidden && document.getElementById('img').naturalWidth > 0; }, null, { timeout: 15000 }).then(() => true, () => false));
+  let r_v0 = await phView();
+  check('remote: it fits the slide to the phone (full width, the slide\'s shape, in the middle), and says which slide of how many', Math.abs(r_v0.w - 390) < 2 && Math.abs(r_v0.h / r_v0.w - 9 / 16) < 0.02 && Math.abs(r_v0.y + r_v0.h / 2 - 422) < 3 && r_v0.count === `1 / ${r_slideCount}`, JSON.stringify(r_v0));
+  check('remote: the tab knows a phone page is connected, and it was sent the view, then the picture, in that order', (await remoteInfo()).page === true && JSON.stringify((await p.evaluate(() => window.remoteSent.slice(0, 3).map((s) => (s.startsWith('bytes:') ? 'bytes' : JSON.parse(s).t))))) === '["view","pic","bytes"]');
+  check('remote: the note under the buttons now names the phone and says what the fingers do', (await remoteNote()).includes(`Connected to ${REMOTE_NAME}.`) && /Swipe: next slide\. Pinch: zoom\. Press and hold: point\./.test(await remoteNote()));
+  check('remote: the phone page puts no phone-specific pixels in the way (no scrolling, nothing to pinch in the browser)', await rph.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight));
+  await shot('remote-phone-page');
+
+  // a flick to the left is the next slide
+  const r_src0 = await rph.evaluate(() => document.getElementById('img').src);
+  await r_swipe(320, 70);
+  check('remote: a flick to the left changes the slide in the video (the next one), and the phone shows the new slide with its number', await waitFor(p, (k) => window[k]?.().deck.index === 1, DEBUG, 5000) && (await rph.waitForFunction((n) => document.getElementById('count').textContent === n, `2 / ${r_slideCount}`, { timeout: 5000 }).then(() => true, () => false)));
+  check('remote: it sent the new slide\'s own picture (the phone shows a different picture now)', await rph.waitForFunction((s) => { const i = document.getElementById('img'); return i.src !== s && i.naturalWidth > 0 && !document.getElementById('view').hidden; }, r_src0, { timeout: 5000 }).then(() => true, () => false));
+  await r_swipe(70, 320);
+  check('remote: a flick to the right goes back', await waitFor(p, (k) => window[k]?.().deck.index === 0, DEBUG, 5000));
+  // not a flick: a short or a slow or a mostly-vertical drag changes nothing
+  await r_swipe(200, 180);
+  await r_touch('touchStart', [200, 300]); await r_touch('touchMove', [215, 400]); await r_touch('touchMove', [220, 560]); await r_touch('touchEnd');
+  await p.waitForTimeout(300);
+  check('remote: a short drag and a mostly-downward one change nothing', (await dbg()).index === 0);
+
+  // a pinch zooms the slide in the video, and the phone zooms with it
+  const r_zoom0 = (await dbg()).zoom;
+  const r_s0 = r_scale((await phView()).transform);
+  await r_touch('touchStart', [165, 421], [225, 421]);
+  for (let i = 1; i <= 8; i++) { await r_touch('touchMove', [165 - i * 8, 421], [225 + i * 8, 421]); await rph.waitForTimeout(14); }
+  await r_touch('touchEnd');
+  await p.waitForTimeout(400);
+  const r_zoom1 = (await dbg()).zoom;
+  const r_s1 = r_scale((await phView()).transform);
+  check('remote: spreading two fingers zooms the slide in the video (by about the spread: 60 to 188 pixels apart)', r_zoom0 === 1 && r_zoom1 > 2.2 && r_zoom1 < 4, `${r_zoom0} -> ${r_zoom1}`);
+  check('remote: and the phone shows the same, zoomed part', r_s1 > r_s0 * 2 && Math.abs(r_s1 / r_s0 - r_zoom1) < 0.25 * r_zoom1, `${r_s0} -> ${r_s1}`);
+  const r_crop1 = (await dbg()).crop;
+  await r_touch('touchStart', [150, 400], [240, 400]);
+  for (let i = 1; i <= 6; i++) { await r_touch('touchMove', [150 + i * 10, 400], [240 + i * 10, 400]); await rph.waitForTimeout(14); }
+  await r_touch('touchEnd');
+  await p.waitForTimeout(300);
+  const r_crop2 = (await dbg()).crop;
+  check('remote: dragging two fingers to the right moves the picture with them (the part in the video goes left), without changing the zoom', r_crop2.x < r_crop1.x - 20 && Math.abs(r_crop2.w - r_crop1.w) < 2, `${JSON.stringify(r_crop1)} -> ${JSON.stringify(r_crop2)}`);
+  await r_touch('touchStart', [200, 421]); await r_touch('touchEnd'); await rph.waitForTimeout(90);
+  await r_touch('touchStart', [203, 423]); await r_touch('touchEnd');
+  check('remote: two quick taps give the whole slide back', await waitFor(p, (k) => window[k]?.().deck.zoom === 1, DEBUG, 3000));
+
+  // a finger pressed and held is the laser: where it is on the phone is the same place on the slide in the video
+  await p.waitForTimeout(700);
+  const r_card = (await dbg()).card;
+  const r_pv = await phView();
+  const r_at = (u, v) => ({ x: r_pv.x + u * r_pv.w, y: r_pv.y + v * r_pv.h, fx: r_card.x + u * r_card.w, fy: r_card.y + v * r_card.h });
+  const r_A = r_at(0.5, 0.5);
+  check('remote: (before the hold there is no dot, and the hand laser is off)', (await lasr()).showing === false && (await lasr()).on === false);
+  await r_touch('touchStart', [r_A.x, r_A.y]);
+  await rph.waitForTimeout(450);
+  la = await lasr();
+  check('remote: held for a moment, the dot comes up in the video (and the phone shows a ring under the finger), without turning the hand laser on', la.pointing === true && la.showing === true && la.on === false && (await phView()).dot === true);
+  await p.waitForTimeout(250);
+  check('remote: it is red in the video at the same place of the slide as the finger on the phone (the middle)', (await dotAtPx(r_A.fx, r_A.fy)).dot.n > 25, JSON.stringify(await dotAtPx(r_A.fx, r_A.fy)));
+  const r_B = r_at(0.2, 0.75);
+  for (let i = 1; i <= 8; i++) { await r_touch('touchMove', [r_A.x + ((r_B.x - r_A.x) * i) / 8, r_A.y + ((r_B.y - r_A.y) * i) / 8]); await rph.waitForTimeout(16); }
+  await p.waitForTimeout(500);
+  check('remote: moving the finger moves the dot (to a fifth across and three quarters down)', (await dotAtPx(r_B.fx, r_B.fy)).dot.n > 25 && (await dotAtPx(r_A.fx, r_A.fy)).dot.n < 8, JSON.stringify([await dotAtPx(r_B.fx, r_B.fy), await dotAtPx(r_A.fx, r_A.fy)]));
+  check('remote: while it is up the slide does not change', (await dbg()).index === 0);
+  await r_touch('touchEnd');
+  await p.waitForTimeout(500);
+  check('remote: lifting the finger leaves the dot where it was for a moment', (await lasr()).pointing === false && (await lasr()).showing === true && (await dotAtPx(r_B.fx, r_B.fy)).dot.n > 25 && (await phView()).dot === false);
+  check('remote: and then it fades out of the video', await waitFor(p, (k) => window[k]?.().laser.showing === false, DEBUG, 6000));
+  // a flick across the slide is not the laser: no dot streaks over the slide
+  let r_streak = 0;
+  const r_watcher = (async () => { for (let i = 0; i < 12; i++) { r_streak += (await region({ x: 0, y: 0, w: 4000, h: 4000 }, dotColour)).dot.n > 25 ? 1 : 0; await p.waitForTimeout(20); } })();
+  await r_swipe(320, 70);
+  await r_watcher;
+  check('remote: a flick that changes the slide never shows the dot', r_streak === 0 && (await dbg()).index === 1);
+  await r_swipe(70, 320);
+  await waitFor(p, (k) => window[k]?.().deck.index === 0, DEBUG, 5000);
+
+  // Disconnect from the panel: the phone says so
+  await pressRemote();
+  check('remote: Disconnect lets the phone go (its link is closed once), and the button is back to "Phone remote"', await waitFor(p, (k) => window[k]?.().remote.state === 'off', DEBUG, 5000) && (await p.evaluate(() => window.remoteClosed)) === 1 && (await remoteButton()).text === 'Phone remote' && (await remoteNote()) === '');
+  check('remote: and the phone page says the remote was turned off, in plain words, instead of retrying forever', await rph.waitForFunction(() => /turned off in Meet/.test(document.getElementById('msg').textContent), null, { timeout: 5000 }).then(() => true, () => false));
+  check('remote: the dot is gone with it', (await lasr()).pointing === false);
+
+  // leaving presentation mode lets the phone go
+  newRemoteServer();
+  await pressRemote();
+  await waitFor(p, (k) => window[k]?.().remote.state === 'on', DEBUG, 8000);
+  const r_closedBefore = await p.evaluate(() => window.remoteClosed);
+  await clickText('Normal');
+  check('remote: going back to Normal turns the remote off and lets the phone go (it is a presentation tool, like the laser)', await waitFor(p, (k) => window[k]?.().remote.state === 'off', DEBUG, 5000) && (await p.evaluate(() => window.remoteClosed)) === r_closedBefore + 1 && !(await laserVisible()));
+  await clickText('Presentation');
+  await waitFor(p, (k) => window[k]?.().presenter.on && window[k]().deck.presenting, DEBUG);
+  await p.waitForTimeout(400);
+  check('remote: back in presentation mode it starts off, as the laser does', (await remoteButton()).text === 'Phone remote' && (await remoteInfo()).state === 'off');
+
+  // the phone can be used by one thing at a time, and each says so in plain words
+  const r_hooksBefore = await p.evaluate(() => window.remoteSay.length);
+  await installFakePhone();
+  await clickText('Screen');
+  await clickText('Share an Android phone');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'live' && window[k]().screen.kind === 'phone', DEBUG, 20000);
+  newRemoteServer();
+  await pressRemote();
+  check('remote: while the phone is on the Screen tab, Phone remote says so, in plain words (and does not touch the phone)', await waitFor(p, (k) => window[k]?.().remote.state === 'error', DEBUG, 5000) && /Screen tab/.test(await remoteNote()) && /Stop sharing/.test(await remoteNote()) && (await p.evaluate(() => window.remoteSay.length)) === r_hooksBefore && (await remoteButton()).text === 'Phone remote');
+  await clickText('Stop sharing');
+  await waitFor(p, (k) => window[k]?.().screen.state === 'idle', DEBUG, 5000);
+  newRemoteServer();
+  await pressRemote();
+  check('remote: and once the phone is let go on the Screen tab the remote can have it (the error is cleared)', await waitFor(p, (k) => window[k]?.().remote.state === 'on', DEBUG, 8000) && (await remoteNote()) !== '' && !/Screen tab/.test(await remoteNote()));
+  const r_phoneHooksBefore = await p.evaluate(() => window.phoneSay.length);
+  await clickText('Share an Android phone');
+  check('remote: while the remote has the phone, sharing it on the Screen tab says so (and does not touch the phone)', await waitFor(p, (k) => /Phone remote/.test(window[k]?.().screen.error), DEBUG, 5000) && (await p.evaluate(() => window.phoneSay.length)) === r_phoneHooksBefore && (await scr()).state === 'idle');
+  // the cable is pulled
+  await p.evaluate(() => window.remoteUnplug());
+  check('remote: the cable being pulled turns the remote off with a plain sentence, and lets the link go', await waitFor(p, (k) => window[k]?.().remote.state === 'error', DEBUG, 5000) && /unplugged/.test(await remoteNote()) && (await remoteButton()).text === 'Phone remote' && (await p.evaluate(() => window.remoteClosed)) >= 2);
+  await phoneCtx.close();
+  rtcp.close();
+  await p.evaluate(() => { delete window.__inframeRemoteTest; });
+  await clickText('Normal');
+  await waitFor(p, (k) => !window[k]?.().presenter.on, DEBUG, 5000);
+  await p.waitForTimeout(500);
   await clickText('Slides');
   await clickText('Show in my video');
   await waitFor(p, (k) => window[k]?.().deck.shown === 'slides' && window[k]().deck.visible, DEBUG);

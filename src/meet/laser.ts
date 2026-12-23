@@ -31,6 +31,8 @@ export interface LaserInfo {
   y: number;
   /** 0 to 1. */
   alpha: number;
+  /** A finger on the phone remote is holding the dot up (or has just let go of it). */
+  pointing: boolean;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
@@ -45,6 +47,9 @@ export class Laser {
   private alpha = 0;
   private wanted = false;
   private wasLive = false;
+  /** The phone remote's finger: where it is in the video (shares of the frame's width and height) while it is down. */
+  private finger: { x: number; y: number } | null = null;
+  private fingerLift = -Infinity;
   private last = 0;
   /** How far apart the tracker's readings are, learnt as they come (milliseconds). */
   private gap = 66;
@@ -64,13 +69,33 @@ export class Laser {
   }
 
   /**
+   * The phone remote's finger: down at this place in the video (shares of its width and height), or lifted. It works whether or not the
+   * hands are the laser, and it never starts the hand model: the dot is the finger's alone while it is down, and stays where it was
+   * let go for HOLD_MS, as it does for a hand.
+   */
+  touch(x: number, y: number, down: boolean, now: number): void {
+    if (down) this.finger = { x: clamp01(x), y: clamp01(y) };
+    else if (this.finger) {
+      this.finger = null;
+      this.fingerLift = now;
+    }
+  }
+
+  /** The finger is down, or let go less than HOLD_MS ago. */
+  private fingerActive(now: number): boolean {
+    return this.finger !== null || now - this.fingerLift <= HOLD_MS;
+  }
+
+  /**
    * Call every drawn frame. `live` says the dot may be up at all: the laser is on and presentation mode is. The hands are as the
    * rig has them.
    */
   update(now: number, hands: Pick<GestureFrame, 'a' | 'b'> & { readAt?: number }, live: boolean): void {
     const dt = this.last ? Math.min(100, now - this.last) : 16;
     this.last = now;
-    if (!live) {
+    const finger = this.fingerActive(now);
+    const active = live || finger;
+    if (!active) {
       this.wasLive = false;
       this.lastSeen = -Infinity;
       this.lastTip = null;
@@ -81,7 +106,13 @@ export class Laser {
         this.lastSeen = now; // turned on: the dot comes up at the middle, so the person sees it is on, and goes to the hand when it is in view
         this.at = { ...this.target };
       }
-      const tracked = [hands.a, hands.b].filter((h: HandIn) => h.tracked);
+      if (this.finger) {
+        // a finger on the phone remote is the dot, whatever the hands are doing
+        this.target = { ...this.finger };
+        this.lastSeen = now;
+        if (this.alpha < 0.01) this.at = { ...this.target };
+      }
+      const tracked = live && !this.finger ? [hands.a, hands.b].filter((h: HandIn) => h.tracked) : [];
       if (tracked.length) {
         // two hands in view: the one nearest where the dot was keeps it (the tracker may swap which it calls left and right)
         const last = this.lastTip;
@@ -95,7 +126,7 @@ export class Laser {
       if (this.lastRead > 0 && hands.readAt - this.lastRead < 500) this.gap += (hands.readAt - this.lastRead - this.gap) * 0.25;
       this.lastRead = hands.readAt;
     }
-    this.wanted = live && now - this.lastSeen <= HOLD_MS;
+    this.wanted = active && now - this.lastSeen <= HOLD_MS;
     // the dot's own place: where the finger is when it appears, then it follows
     if (this.alpha < 0.01 && this.wanted) this.at = { ...this.target };
     else {
@@ -118,7 +149,7 @@ export class Laser {
   }
 
   info(): LaserInfo {
-    return { on: this.on, showing: this.alpha > 0.004, x: this.at.x, y: this.at.y, alpha: this.alpha };
+    return { on: this.on, showing: this.alpha > 0.004, x: this.at.x, y: this.at.y, alpha: this.alpha, pointing: this.finger !== null };
   }
 
   /** The red dot with a soft glow and a thin white ring, so it reads on a white slide, a red one and the dark bars. */
